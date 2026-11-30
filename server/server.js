@@ -19,6 +19,10 @@
  *   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM
  *   TAG_SECRET          (HMAC key the tags sign their pings with)
  *   STRIPE_PAYMENT_LINK, STRIPE_WEBHOOK_SECRET
+ *   APNS_KEY (contents of the .p8, or base64 of it), APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID (default app.trackmypet),
+ *   APNS_SANDBOX=1 for Xcode debug builds (TestFlight/App Store builds use production)
+ *   SUPPORT_EMAIL       shown on the privacy & support pages
+ *   CORS_ORIGINS        extra allowed origins (comma-separated); the iOS/Android app origins are always allowed
  *
  * Identity: this reference server trusts the X-User-Id header the PWA sends
  * (an id kept in the browser). Put a real auth provider in front of it
@@ -27,6 +31,7 @@
  */
 "use strict";
 const http = require("node:http");
+const http2 = require("node:http2");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -80,6 +85,39 @@ async function sendSms(to, text) {
   });
   if (!r.ok) log("twilio error", r.status, await r.text());
 }
+/* Apple push notifications (token-based auth, HTTP/2). */
+let apnsJwt = { token: "", at: 0 };
+function apnsKey() {
+  const k = env.APNS_KEY || "";
+  return k.includes("BEGIN PRIVATE KEY") ? k : Buffer.from(k, "base64").toString("utf8");
+}
+function apnsToken() {
+  if (apnsJwt.token && Date.now() - apnsJwt.at < 40 * 60 * 1000) return apnsJwt.token;
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const head = b64({ alg: "ES256", kid: env.APNS_KEY_ID }), body = b64({ iss: env.APNS_TEAM_ID, iat: Math.floor(Date.now() / 1000) });
+  const sig = crypto.sign("sha256", Buffer.from(head + "." + body), { key: apnsKey(), dsaEncoding: "ieee-p1363" }).toString("base64url");
+  apnsJwt = { token: `${head}.${body}.${sig}`, at: Date.now() };
+  return apnsJwt.token;
+}
+function sendPush(deviceToken, title, body, hash) {
+  if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID || !deviceToken) return log("push (not configured)", title);
+  return new Promise((resolve) => {
+    const client = http2.connect(env.APNS_SANDBOX ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com");
+    client.on("error", (e) => { log("apns", e.message); resolve(); });
+    const payload = JSON.stringify({ aps: { alert: { title, body: String(body || "").slice(0, 180) }, sound: "default" }, hash: hash || "alerts" });
+    const req = client.request({ ":method": "POST", ":path": "/3/device/" + deviceToken, authorization: "bearer " + apnsToken(), "apns-topic": env.APNS_BUNDLE_ID || "app.trackmypet", "apns-push-type": "alert", "content-type": "application/json" });
+    let status = 0, out = "";
+    req.on("response", (h) => { status = h[":status"]; });
+    req.on("data", (c) => { out += c; });
+    req.on("end", () => { if (status !== 200) log("apns", status, out); client.close(); resolve(); });
+    req.on("error", (e) => { log("apns", e.message); client.close(); resolve(); });
+    req.end(payload);
+  });
+}
+function pushAll(profile, title, body, hash) {
+  return Promise.allSettled((profile.pushTokens || []).map((t) => sendPush(t, title, body, hash)));
+}
+
 function log(...a) { console.log(new Date().toISOString(), ...a); }
 const publicUrl = () => env.PUBLIC_URL || `http://localhost:${PORT}`;
 
@@ -90,7 +128,8 @@ function deliver(n) {
   const link = publicUrl() + "/#" + (n.postId ? "post-" + n.postId : n.petId ? "pet-" + n.petId : "alerts");
   const contact = [n.fromName, n.fromPhone, n.fromEmail].filter(Boolean).join(" · ");
   const text = `TrackMyPet: ${n.title}${n.body ? "\n" + n.body : ""}${contact ? "\nContact: " + contact : ""}\n${link}`;
-  Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, n.title, text)]).catch(() => {});
+  const hash = n.postId ? "post-" + n.postId : n.petId ? "pet-" + n.petId : "alerts";
+  Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, n.title, text), pushAll(p, n.title, n.body || contact, hash)]).catch(() => {});
 }
 function addNotification(n) {
   const id = newId();
@@ -109,7 +148,7 @@ function fanOutArea(post) {
     if (!same) continue;
     const title = post.type === "lost" ? `Lost ${post.species || "pet"} near you: ${post.petName || ""}` : `Found ${post.species || "pet"} near you`;
     const text = `TrackMyPet: ${title} — ${post.where || post.neighborhood || ""}\n${publicUrl()}/#post-${post.id}`;
-    Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, title, text)]).catch(() => {});
+    Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, title, text), pushAll(p, title, post.where || post.neighborhood || "", "post-" + post.id)]).catch(() => {});
   }
 }
 
@@ -174,7 +213,7 @@ function verifyStripe(raw, header) {
 }
 
 /* ----------------------------------------------------------------- http */
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".json": "application/json", ".ico": "image/x-icon" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".json": "application/json", ".ico": "image/x-icon", ".pdf": "application/pdf" };
 function send(res, status, body, headers) {
   const isStr = typeof body === "string" || Buffer.isBuffer(body);
   res.writeHead(status, Object.assign({ "Content-Type": isStr ? "text/plain; charset=utf-8" : "application/json", "Cache-Control": "no-store" }, headers || {}));
@@ -223,6 +262,14 @@ async function api(req, res, parts, url) {
       if (ref) { db.profiles[ref] = Object.assign(db.profiles[ref] || { createdAt: Date.now() }, { plan: "premium", planSince: Date.now() }); save(); }
     }
     return send(res, 200, { received: true });
+  }
+  if (coll === "account" && req.method === "DELETE") {
+    if (!uid) return send(res, 401, "X-User-Id required");
+    for (const c of COLLECTIONS) for (const [id, d] of Object.entries(db[c])) {
+      if ((c === "profiles" && id === uid) || d.ownerId === uid || d.authorId === uid || (c === "notifications" && (d.to === uid || d.from === uid))) delete db[c][id];
+    }
+    save(); log("account deleted", uid);
+    return send(res, 204, "");
   }
   if (!COLLECTIONS.includes(coll)) return send(res, 404, "not found");
   if (req.method !== "GET" && !uid) return send(res, 401, "X-User-Id required");
@@ -281,7 +328,7 @@ async function api(req, res, parts, url) {
 
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
-    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || "", stripePaymentLink: env.STRIPE_PAYMENT_LINK || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
+    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || "", stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
   }
   let file = path.normalize(path.join(ROOT, decodeURIComponent(pathname === "/" ? "/index.html" : pathname)));
   if (!file.startsWith(ROOT)) return send(res, 403, "forbidden");
@@ -294,8 +341,18 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+const APP_ORIGINS = ["capacitor://localhost", "ionic://localhost", "http://localhost", "https://localhost"].concat((env.CORS_ORIGINS || "").split(",").map((x) => x.trim()).filter(Boolean));
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
+  const origin = req.headers.origin;
+  if (origin && APP_ORIGINS.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-User-Id");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Max-Age", "600");
+  }
+  if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
   const parts = url.pathname.split("/").filter(Boolean);
   try {
     if (parts[0] === "api") return await api(req, res, parts, url);

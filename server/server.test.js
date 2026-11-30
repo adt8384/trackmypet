@@ -83,3 +83,23 @@ test("AI endpoint reports when it is not configured", async () => {
   const s = await call("GET", "/api/ai/status");
   assert.equal(typeof s.body.enabled, "boolean");
 });
+
+test("CORS lets the iPhone app call the API", async () => {
+  const r = await fetch(base + "/api/pets", { method: "OPTIONS", headers: { Origin: "capacitor://localhost", "Access-Control-Request-Method": "POST" } });
+  assert.equal(r.status, 204);
+  assert.equal(r.headers.get("access-control-allow-origin"), "capacitor://localhost");
+  const other = await fetch(base + "/api/pets", { headers: { Origin: "https://evil.example" } });
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
+});
+
+test("account deletion removes the user's data", async () => {
+  await call("PUT", "/api/profiles/zed", { displayName: "Zed", pushTokens: ["abc"] }, "zed");
+  const pet = await call("POST", "/api/pets", { name: "Zoom", species: "dog" }, "zed");
+  await call("POST", "/api/posts", { type: "general", text: "hi" }, "zed");
+  await call("POST", "/api/notifications", { to: "zed", title: "x" }, "amy");
+  assert.equal((await call("DELETE", "/api/account", null, "zed")).status, 204);
+  assert.equal((await call("GET", "/api/pets/" + pet.body.id)).status, 404);
+  assert.ok(!(await call("GET", "/api/posts")).body.some((p) => p.authorId === "zed"));
+  assert.equal((await call("GET", "/api/notifications?to=zed")).body.length, 0);
+  assert.equal((await call("GET", "/api/profiles/zed")).status, 404);
+});

@@ -41,7 +41,7 @@ function sameArea(a, b) {
 }
 function petUrl(pet) {
   const base = CFG.publicUrl || location.href.split("#")[0];
-  if (pet.tagId) return S.P.mode === "server" ? location.origin + "/t/" + encodeURIComponent(pet.tagId) : base + "#scan-" + pet.tagId;
+  if (pet.tagId) return S.P.mode === "server" ? (CFG.publicUrl || location.origin).replace(/\/$/, "") + "/t/" + encodeURIComponent(pet.tagId) : base + "#scan-" + pet.tagId;
   return base + "#pet-" + pet.id;
 }
 function speciesIcon() { return `<svg viewBox="0 0 24 24" fill="currentColor"><ellipse cx="7" cy="9" rx="2" ry="2.6"/><ellipse cx="12" cy="6.8" rx="2" ry="2.6"/><ellipse cx="17" cy="9" rx="2" ry="2.6"/><path d="M12 11.5c-3.2 0-5.6 3-5.6 5.2 0 1.8 1.6 2.6 3 2.6 1.1 0 1.6-.6 2.6-.6s1.5.6 2.6.6c1.4 0 3-.8 3-2.6 0-2.2-2.4-5.2-5.6-5.2z"/></svg>`; }
@@ -110,7 +110,15 @@ function photoPicker(root, max, initial) {
     draw();
   };
   input.addEventListener("change", () => { addFiles(input.files); input.value = ""; });
-  drop.addEventListener("click", () => input.click());
+  drop.addEventListener("click", async () => {
+    if (window.Native && Native.is) {
+      if (list.length >= max) { toast(`Up to ${max} photos`); return; }
+      const url = await Native.takePhoto();
+      if (url) { try { const blob = await (await fetch(url)).blob(); await addFiles([new File([blob], "photo.jpg", { type: blob.type || "image/jpeg" })]); } catch (e) { toast("Couldn't read that photo"); } }
+      return;
+    }
+    input.click();
+  });
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
   drop.addEventListener("dragover", (e) => { e.preventDefault(); });
   drop.addEventListener("drop", (e) => { e.preventDefault(); addFiles(e.dataTransfer.files); });
@@ -378,7 +386,8 @@ function confirmBox(title, text, label, fn) {
 
 async function sharePost(p) {
   const base = CFG.publicUrl || location.href.split("#")[0];
-  const url = base + "#post-" + p.id;
+  const url = (S.P.mode === "server" && CFG.publicUrl ? CFG.publicUrl.replace(/\/$/, "") + "/" : base) + "#post-" + p.id;
+  if (window.Native && Native.is && (await Native.share(p.type === "lost" ? `Lost ${p.species || "pet"}: ${p.petName || ""}` : "TrackMyPet alert", p.where || p.text || "", url))) return;
   try { await navigator.clipboard.writeText(url); toast("Link copied — paste it in a text, group chat or social post"); }
   catch (e) { openModal("Share this alert", `<p class="small muted">Copy this link:</p><input class="in" readonly value="${esc(url)}" onclick="this.select()">`); }
 }
@@ -664,7 +673,7 @@ routes.found = function () {
       ${pickerHtml("Photo of the animal", "A clear face-and-body photo works best. Up to 2 photos.")}
       <div class="grid2"><div class="field"><label class="lbl" for="f1">Species</label><select class="in" id="f1" name="species"><option>dog</option><option>cat</option><option>bird</option><option>rabbit</option><option>other</option></select></div>
       <div class="field"><label class="lbl" for="f2">Colour / description</label><input class="in" id="f2" name="description" placeholder="e.g. black cat, white chest, red collar"></div></div>
-      <div class="field"><label class="lbl" for="f3">Where did you find them?</label><input class="in" id="f3" name="where" required placeholder="Street, park or landmark"></div>
+      <div class="field"><label class="lbl" for="f3">Where did you find them?</label><div class="row" style="flex-wrap:nowrap"><input class="in" id="f3" name="where" required placeholder="Street, park or landmark"><button type="button" class="btn sm" id="f3loc" style="flex:none">Use my location</button></div></div>
       <div class="grid2"><div class="field"><label class="lbl" for="f4">Neighbourhood</label><input class="in" id="f4" name="neighborhood" value="${esc(me.neighborhood || "")}"></div><div class="field"><label class="lbl" for="f5">ZIP / postcode</label><input class="in" id="f5" name="zip" value="${esc(me.zip || "")}"></div></div>
       <div class="field"><label class="lbl" for="f6">Is the pet with you now?</label><select class="in" id="f6" name="custody"><option value="with me">Yes, safe with me</option><option value="seen only">No, just seen</option><option value="at shelter/vet">Taken to a shelter or vet</option></select></div>
       <div class="grid2"><div class="field"><label class="lbl" for="f7">Your phone</label><input class="in" id="f7" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="f8">Your e-mail</label><input class="in" id="f8" name="email" type="email" value="${esc(me.email || "")}"></div></div>
@@ -674,6 +683,11 @@ routes.found = function () {
     <div id="matchOut"></div>
   </div>`;
   const photos = photoPicker($(".photo-field"), 2);
+  $("#f3loc").onclick = async () => {
+    const p = window.Native ? await Native.locate() : null;
+    if (!p) { toast("Location isn't available — type the street or landmark"); return; }
+    const f = $("#f3"); f.value = (f.value ? f.value + " " : "") + `(GPS ${p.lat}, ${p.lng})`;
+  };
   $("#ff").addEventListener("submit", async (e) => {
     e.preventDefault();
     const d = formData(e.target), ph = photos();
@@ -1066,7 +1080,7 @@ routes.plans = function () {
 async function saveProfile(patch) {
   const cur = myProfile();
   if (cur) await S.P.update("profiles", S.me, patch);
-  else await S.P.set("profiles", S.me, Object.assign({ displayName: S.platformName || "Neighbour", neighborhood: "", zip: "", email: "", phone: "", plan: "free", createdAt: now(), alertsSeenAt: now() }, patch));
+  else await S.P.set("profiles", S.me, Object.assign({ displayName: S.platformName || "Neighbour", neighborhood: "", zip: "", email: "", phone: "", plan: "free", createdAt: now(), alertsSeenAt: now(), pushTokens: S.pendingPushToken ? [S.pendingPushToken] : [] }, patch));
 }
 function profileFormHtml(p) {
   return `<form id="prf" class="stack">
@@ -1082,9 +1096,27 @@ routes.profile = function () {
     <div class="card pad">${profileFormHtml(p)}</div>
     <div class="card pad stack-sm"><div class="row between"><h3>Membership</h3>${isPremium() ? `<span class="tag premium">Premium</span>` : `<span class="tag general">Free</span>`}</div><a class="btn sm" href="#plans">Manage plan</a></div>
     <div class="card pad stack-sm"><h3>Install on your phone</h3><p class="small muted" style="margin:0"><b>iPhone:</b> open TrackMyPet in Safari → Share → Add to Home Screen. <b>Android:</b> open in Chrome → ⋮ menu → Install app. It opens full-screen like a native app.</p></div>
-    <p class="small muted">${S.P.mode === "claude" ? "Hosted preview · data is shared with everyone this page is shared with." : "TrackMyPet server"}</p></div>`;
+    <div class="card pad stack-sm"><h3>Privacy &amp; account</h3>
+      <div class="row"><a class="btn sm" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a><a class="btn sm" href="support.html" target="_blank" rel="noopener">Help &amp; support</a></div>
+      <p class="small muted" style="margin:0">Deleting your account permanently removes your profile, pets, photos, posts, tags and alerts.</p>
+      <div><button class="btn sm red" id="delAcct">Delete my account</button></div></div>
+    <p class="small muted">${S.P.mode === "claude" ? "Hosted preview · data is shared with everyone this page is shared with." : "TrackMyPet"}</p></div>`;
+  $("#delAcct").onclick = () => confirmBox("Delete your account?", "This permanently deletes your profile, pets, photos, posts, tags and alerts. It can't be undone.", "Delete everything", deleteAccount);
   $("#prf").addEventListener("submit", async (e) => { e.preventDefault(); await guard(() => saveProfile(formData(e.target)), "Profile saved"); });
 };
+async function deleteAccount() {
+  const ok = await guard(async () => {
+    if (S.P.deleteAccount) { await S.P.deleteAccount(); }
+    else {
+      for (const t of S.tags.filter((x) => x.ownerId === S.me)) await S.P.remove("tags", t.id);
+      for (const p of S.pets.filter((x) => x.ownerId === S.me)) await S.P.remove("pets", p.id);
+      for (const p of S.posts.filter((x) => x.authorId === S.me)) await S.P.remove("posts", p.id);
+      for (const n of S.notes) await S.P.remove("notifications", n.id);
+      await S.P.remove("profiles", S.me);
+    }
+  }, "Your account and data were deleted");
+  if (ok) { try { localStorage.removeItem("tmp_uid"); sessionStorage.clear(); } catch (e) { /* ignore */ } setTimeout(() => location.replace(location.href.split("#")[0] + "#feed"), 600); if (S.P.mode === "server") setTimeout(() => location.reload(), 900); }
+}
 function onboarding() {
   if (myProfile() || !S.canWrite || !S.loaded.profiles) return;
   let skip = false; try { skip = sessionStorage.getItem("tmp_onb") === "1"; } catch (e) { /* ignore */ }
@@ -1104,7 +1136,7 @@ async function boot() {
   if (!S.P) { $("#view").innerHTML = `<div class="card pad stack-sm"><h2>Sign in to use TrackMyPet</h2><p class="muted">This page needs you to be signed in to see and post neighbourhood alerts.</p></div>`; return; }
   const info = await S.P.init();
   S.me = info.userId; S.canWrite = info.canWrite; S.platformName = info.platformName || "";
-  if (S.P.mode === "server" && "serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js").catch(() => {}); }
+  if (S.P.mode === "server" && !(window.Native && Native.is) && "serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js").catch(() => {}); }
   const timer = setTimeout(() => { if (!S.loaded.posts) $("#view").insertAdjacentHTML("afterbegin", `<div class="banner warn small">Can't reach the data yet — showing what we have.</div>`); }, 10000);
   let pending;
   const schedule = () => { clearTimeout(pending); pending = setTimeout(() => { rerender(); onboarding(); }, 60); };
@@ -1121,6 +1153,14 @@ async function boot() {
   }
   bindPostActions($("#view"));
   route();
+  if (window.Native && Native.is && S.P.mode === "server") {
+    Native.initPush(async (token) => {
+      const cur = myProfile();
+      const tokens = Array.from(new Set(((cur && cur.pushTokens) || []).concat([token]))).slice(-5);
+      if (cur) S.P.update("profiles", S.me, { pushTokens: tokens }).catch(() => {});
+      else S.pendingPushToken = token;
+    }, (hash) => { location.hash = hash; });
+  }
 }
 boot();
 }

@@ -4,11 +4,30 @@
   "description": "Lost-pet network: neighbourhood alerts, AI photo matching, printable flyers and live GPS collar tags.",
   "private": true,
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server/server.js",
     "seed": "node scripts/seed.js",
     "test": "node --test server/server.test.js",
-    "tag-sim": "node hardware/tag_simulator.js"
+    "tag-sim": "node hardware/tag_simulator.js",
+    "app:web": "node scripts/build_app_web.js",
+    "ios:sync": "npm run app:web && npx cap sync ios",
+    "ios:open": "npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/camera": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/ios": "^9.0.0",
+    "@capacitor/push-notifications": "^9.0.2",
+    "@capacitor/share": "^9.0.2",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.0.0"
   }
 }

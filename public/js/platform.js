@@ -103,11 +103,12 @@
 
   // ---------------------------------------------------------------- server mode
   function serverAdapter() {
+    const API = ((window.TMP_CONFIG || {}).apiBase || "").replace(/\/$/, "");
     const listeners = {};
     const cache = {};
     let me = null;
     async function req(method, url, body) {
-      const r = await fetch(url, {
+      const r = await fetch(API + url, {
         method,
         headers: Object.assign({ "Content-Type": "application/json" }, me ? { "X-User-Id": me } : {}),
         body: body ? JSON.stringify(body) : undefined,
@@ -152,7 +153,9 @@
           return parseJsonLoose(r.text);
         },
       },
+      async deleteAccount() { await req("DELETE", "/api/account"); },
       async download(filename, blob) {
+        if (window.Native && Native.is && (await Native.saveFile(filename, blob))) return;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob); a.download = filename;
         document.body.appendChild(a); a.click(); a.remove();

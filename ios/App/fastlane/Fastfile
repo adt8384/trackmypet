@@ -1,0 +1,41 @@
+# Builds TrackMyPet and uploads it to TestFlight.
+#   cd ios/App && bundle exec fastlane beta
+# Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (path to AuthKey_XXXX.p8), APPLE_TEAM_ID, optional BUILD_NUMBER, CHANGELOG
+default_platform(:ios)
+
+platform :ios do
+  desc "Build and upload a TestFlight beta"
+  lane :beta do
+    setup_ci if ENV["CI"]
+
+    key_path = File.expand_path(ENV.fetch("ASC_KEY_PATH"))
+    api_key = app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_filepath: key_path,
+      in_house: false
+    )
+
+    build_number = ENV["BUILD_NUMBER"] || (latest_testflight_build_number(api_key: api_key, initial_build_number: 0) + 1).to_s
+    team = ENV.fetch("APPLE_TEAM_ID")
+    auth = "-allowProvisioningUpdates -authenticationKeyPath #{key_path} -authenticationKeyID #{ENV['ASC_KEY_ID']} -authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}"
+
+    build_app(
+      project: "App.xcodeproj",
+      scheme: "App",
+      configuration: "Release",
+      export_method: "app-store",
+      xcargs: "#{auth} DEVELOPMENT_TEAM=#{team} CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION=#{build_number}",
+      export_xcargs: auth,
+      export_options: { signingStyle: "automatic", teamID: team, manageAppVersionAndBuildNumber: false },
+      output_directory: "build",
+      clean: true
+    )
+
+    upload_to_testflight(
+      api_key: api_key,
+      skip_waiting_for_build_processing: true,
+      changelog: ENV["CHANGELOG"] || "New TrackMyPet beta — please test: add a pet, report lost, I found a pet (photo matching), print a flyer, scan a QR tag, notifications."
+    )
+  end
+end

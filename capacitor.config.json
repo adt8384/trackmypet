@@ -1,0 +1,14 @@
+{
+  "appId": "app.trackmypet",
+  "appName": "TrackMyPet",
+  "webDir": "build/www",
+  "ios": {
+    "contentInset": "never",
+    "scheme": "TrackMyPet",
+    "backgroundColor": "#f3f7f9"
+  },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 600, "backgroundColor": "#00b2c3", "showSpinner": false },
+    "PushNotifications": { "presentationOptions": ["badge", "sound", "alert"] }
+  }
+}

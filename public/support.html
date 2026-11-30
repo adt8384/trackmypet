@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help & support · TrackMyPet</title><link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3f7f9,#0f1517);--card:light-dark(#fff,#182124);--ink:light-dark(#073b4c,#eaf6f8);--muted:light-dark(#4f6873,#9fb4bb);--teal:light-dark(#007f8c,#5fdbe8);--line:light-dark(#dfe8ec,#263236)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:28px 18px 60px}header{display:flex;gap:10px;align-items:center;margin-bottom:18px}header img{width:44px;height:44px}
+h1{font-size:30px;line-height:1.15;margin:0 0 6px}h2{font-size:19px;margin:28px 0 6px}a{color:var(--teal)}.muted{color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 18px 16px}ul{padding-left:20px}
+</style></head><body><main>
+<header><img src="logo-mark.svg" alt=""><b style="font-size:20px">TrackMyPet</b></header>
+<h1>Help &amp; support</h1>
+<div class="card">
+<h2>My pet is missing</h2><p>Open <b>Report lost pet</b>, choose your pet and say where it was last seen. Neighbours in your area are alerted, recent "found" reports are checked against your pet's photo, and you can print a flyer. Premium members can turn on <b>Lost Mode</b> for 10-second tag updates.</p>
+<h2>I found a pet</h2><p>Tap <b>I found a pet</b> and add a clear photo. We compare it with registered pets and alert the owners of the closest matches (90% or higher). If the pet wears a TrackMyPet tag, scan its QR code with your phone camera — the owner is notified straight away.</p>
+<h2>Tags</h2><p>Activate a tag under <b>Live tags</b> with the ID printed on its back (TMP-XXXX-XXXX). Live Tags need Premium; engraved ID tags work on the free plan.</p>
+<h2>Notifications</h2><p>On iPhone, allow notifications when asked, or later in Settings → TrackMyPet → Notifications.</p>
+<h2>Delete your account</h2><p>Profile &amp; settings → Delete my account. This can't be undone.</p>
+<h2>Privacy</h2><p>Read our <a href="privacy.html">privacy policy</a>.</p>
+</div><p class="muted">Contact: <span id="mail">the TrackMyPet team through the app's Profile page</span></p>
+<p><a href="./#feed">← Back to TrackMyPet</a></p></main>
+<script>window.TMP_CONFIG=window.TMP_CONFIG||{};</script><script src="config.js"></script>
+<script>{const e=(window.TMP_CONFIG||{}).supportEmail;if(e&&/^[^@\s<>"']+@[^@\s<>"']+$/.test(e)){const a=document.createElement("a");a.href="mailto:"+e;a.textContent=e;const m=document.getElementById("mail");m.textContent="";m.append(a);}}</script>
+</body></html>

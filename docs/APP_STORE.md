@@ -1,5 +1,7 @@
 # Launching TrackMyPet on the Apple App Store
 
+> The iPhone project, native features and automated TestFlight upload are already set up. See **docs/TESTFLIGHT.md** for the remaining owner steps.
+
 TrackMyPet is a web app (PWA). Users can already install it from Safari (Share → Add to Home Screen). To get a **listing on the App Store**, wrap the same `public/` code in a native shell with Capacitor and add real iPhone features.
 
 ## 0. Before you start

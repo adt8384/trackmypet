@@ -34,8 +34,9 @@ server/server.js   zero-dependency Node server: REST API, Claude vision proxy, T
                    tag ping endpoint (HMAC-signed), QR redirect, Stripe webhook
 server/*.test.js   API tests (node --test)
 hardware/          TAG_PLAN.md (BOM, firmware, manufacturing roadmap), tag_simulator.js
+ios/               iPhone app (Capacitor 9) — built and uploaded to TestFlight by .github/workflows/ios-testflight.yml
 brand/             logo (colour, one-colour, wordmark, app icon) + 30 mm ID-tag engraving art and tag IDs
-docs/              APP_STORE.md (iPhone launch steps), PRICING.md (unit economics), DEPLOY.md (hosting, App Store/Play via Capacitor)
+docs/              TESTFLIGHT.md (beta-testing checklist), APP_STORE.md (iPhone launch steps), PRICING.md (unit economics), DEPLOY.md (hosting, App Store/Play via Capacitor)
 scripts/           sample data, Playwright end-to-end tests
 ```
 
@@ -48,6 +49,10 @@ npm test                     # API tests
 ```
 
 Set `ANTHROPIC_API_KEY` for photo matching, `TWILIO_*` / `SENDGRID_API_KEY` for real texts and e-mails. See `docs/DEPLOY.md`.
+
+## iPhone app & TestFlight
+
+The iPhone app (camera, push alerts, location, share sheet, account deletion) lives in `ios/`. Run **Actions → iOS TestFlight** once the secrets in `docs/TESTFLIGHT.md` are set, and the build uploads itself to TestFlight.
 
 ## ID tags (first 10)
 
