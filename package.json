@@ -1,0 +1,14 @@
+{
+  "name": "trackmypet",
+  "version": "1.0.0",
+  "description": "Lost-pet network: neighbourhood alerts, AI photo matching, printable flyers and live GPS collar tags.",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/server.js",
+    "seed": "node scripts/seed.js",
+    "test": "node --test server/server.test.js",
+    "tag-sim": "node hardware/tag_simulator.js"
+  }
+}

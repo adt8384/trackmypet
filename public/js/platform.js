@@ -1,0 +1,178 @@
+/*
+ * TrackMyPet platform adapter.
+ *
+ * The same front end runs in two places:
+ *  1. "claude" mode  – hosted as a Claude artifact. Data lives in the artifact
+ *     database (claude.use("db")), photo matching uses Claude vision
+ *     (claude.use("sample")), files are saved with claude.use("downloads").
+ *  2. "server" mode  – deployed anywhere with server/server.js (Node). Data is
+ *     served from a REST API, AI calls go to /api/ai (Anthropic API key on the
+ *     server), and the server sends real e-mail / SMS through SendGrid / Twilio.
+ *
+ * Every view in app.js talks only to the `Platform` object below.
+ */
+(function () {
+  const COLLECTIONS = ["pets", "posts", "notifications", "profiles", "tags"];
+
+  function uid(prefix) {
+    const a = new Uint8Array(9);
+    (crypto.getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => (a[i] = Math.random() * 256)));
+    return (prefix || "") + Array.from(a, (b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+  }
+
+  // Tolerant JSON reader for model replies.
+  function parseJsonLoose(text) {
+    if (text == null) throw new Error("empty");
+    try { return JSON.parse(text); } catch (e) { /* continue */ }
+    const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (fence) { try { return JSON.parse(fence[1]); } catch (e) { /* continue */ } }
+    const s = Math.min(...["{", "["].map((c) => { const i = text.indexOf(c); return i < 0 ? Infinity : i; }));
+    const e = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
+    if (s !== Infinity && e > s) return JSON.parse(text.slice(s, e + 1));
+    throw new Error("No JSON in reply");
+  }
+
+  async function dataUrlToJpegBlob(dataUrl, max = 900) {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = dataUrl;
+    await img.decode();
+    const w = img.naturalWidth || 600, h = img.naturalHeight || 600;
+    const k = Math.min(1, max / Math.max(w, h));
+    const c = document.createElement("canvas");
+    c.width = Math.round(w * k); c.height = Math.round(h * k);
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((res) => c.toBlob(res, "image/jpeg", 0.85));
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+  }
+
+  // ---------------------------------------------------------------- claude mode
+  function claudeAdapter(api) {
+    const { db, user, sample, downloads } = api;
+    let me = null;
+    return {
+      mode: "claude",
+      async init() {
+        const id = user ? await user.id() : null;
+        let name = "";
+        try { const p = user && (await user.me()); name = (p && p.name) || ""; } catch (e) { /* ignore */ }
+        let canWrite = true;
+        try { const c = user && (await user.can("data.write")); if (c === false) canWrite = false; } catch (e) { /* ignore */ }
+        me = id;
+        return { userId: id, platformName: name, canWrite: !!id && canWrite };
+      },
+      subscribe(coll, cb, onError) {
+        let q = db.collection(coll);
+        if (coll === "posts") q = q.orderBy("createdAt", "desc").limit(300);
+        if (coll === "notifications") q = q.where("to", "==", me || "-");
+        return q.onSnapshot(
+          (snap) => cb(snap.docs.map((d) => Object.assign({ id: d.id }, d.data()))),
+          (e) => onError && onError(e)
+        );
+      },
+      async add(coll, data) { const ref = db.collection(coll).doc(uid()); await ref.set(data); return ref.id; },
+      async set(coll, id, data) { await db.collection(coll).doc(id).set(data); },
+      async update(coll, id, data) { await db.collection(coll).doc(id).update(data); },
+      async remove(coll, id) { await db.collection(coll).doc(id).delete(); },
+      ai: {
+        available: !!sample,
+        async imageSupport() {
+          if (!sample) return 0;
+          try { const l = await sample.limits(); return (l.images && l.images.maxCount) || 0; } catch (e) { return 0; }
+        },
+        async json(prompt, imageDataUrls) {
+          const images = [];
+          for (const u of imageDataUrls || []) images.push(await dataUrlToJpegBlob(u));
+          const opts = { modelTier: "default" };
+          if (images.length) opts.images = images;
+          return await sample.json(prompt, opts);
+        },
+      },
+      async download(filename, blob) {
+        if (!downloads) throw new Error("Downloads are not available here");
+        await downloads.save({ filename, data: blob });
+      },
+      sendsRealMessages: false,
+    };
+  }
+
+  // ---------------------------------------------------------------- server mode
+  function serverAdapter() {
+    const listeners = {};
+    const cache = {};
+    let me = null;
+    async function req(method, url, body) {
+      const r = await fetch(url, {
+        method,
+        headers: Object.assign({ "Content-Type": "application/json" }, me ? { "X-User-Id": me } : {}),
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!r.ok) throw new Error((await r.text()) || r.statusText);
+      return r.status === 204 ? null : r.json();
+    }
+    async function poll(coll) {
+      try {
+        let url = "/api/" + coll;
+        if (coll === "notifications") url += "?to=" + encodeURIComponent(me || "-");
+        const rows = await req("GET", url);
+        const sig = JSON.stringify(rows);
+        if (sig !== cache[coll]) { cache[coll] = sig; (listeners[coll] || []).forEach((cb) => cb(rows)); }
+      } catch (e) { /* offline – keep last data */ }
+    }
+    function refresh(coll) { cache[coll] = null; return poll(coll); }
+    setInterval(() => Object.keys(listeners).forEach(poll), 4000);
+    return {
+      mode: "server",
+      async init() {
+        try { me = localStorage.getItem("tmp_uid"); } catch (e) { /* ignore */ }
+        if (!me) { me = uid("u_"); try { localStorage.setItem("tmp_uid", me); } catch (e) { /* ignore */ } }
+        return { userId: me, platformName: "", canWrite: true };
+      },
+      subscribe(coll, cb) {
+        (listeners[coll] = listeners[coll] || []).push(cb);
+        poll(coll);
+        return () => { listeners[coll] = listeners[coll].filter((f) => f !== cb); };
+      },
+      async add(coll, data) { const r = await req("POST", "/api/" + coll, data); refresh(coll); return r.id; },
+      async set(coll, id, data) { await req("PUT", "/api/" + coll + "/" + encodeURIComponent(id), data); refresh(coll); },
+      async update(coll, id, data) { await req("PATCH", "/api/" + coll + "/" + encodeURIComponent(id), data); refresh(coll); },
+      async remove(coll, id) { await req("DELETE", "/api/" + coll + "/" + encodeURIComponent(id)); refresh(coll); },
+      ai: {
+        available: true,
+        async imageSupport() { try { const r = await req("GET", "/api/ai/status"); return r.enabled ? 10 : 0; } catch (e) { return 0; } },
+        async json(prompt, imageDataUrls) {
+          const images = [];
+          for (const u of imageDataUrls || []) images.push(await blobToDataUrl(await dataUrlToJpegBlob(u)));
+          const r = await req("POST", "/api/ai", { prompt, images });
+          return parseJsonLoose(r.text);
+        },
+      },
+      async download(filename, blob) {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      },
+      sendsRealMessages: true,
+    };
+  }
+
+  async function detect() {
+    const inClaude = typeof window.claude === "object" && window.claude && typeof window.claude.use === "function";
+    if (inClaude) {
+      const [db, user, sample, downloads] = await Promise.all(
+        ["db", "user", "sample", "downloads"].map((n) => window.claude.use(n).catch(() => null))
+      );
+      if (db) return claudeAdapter({ db, user, sample, downloads });
+      return null; // signed out or not granted
+    }
+    return serverAdapter();
+  }
+
+  window.Platform = { detect, uid, COLLECTIONS, parseJsonLoose, dataUrlToJpegBlob };
+})();
