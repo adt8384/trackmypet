@@ -5,11 +5,12 @@
 <title>TrackMyPet</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Find lost pets faster: neighbourhood alerts, AI photo matching, printable flyers and live-location collar tags.">
-<meta name="theme-color" content="#0c4a55">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121b1e" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="TrackMyPet">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -21,8 +22,8 @@
 <body>
 <header class="top">
   <a class="brand" href="#feed" aria-label="TrackMyPet home">
-    <svg viewBox="0 0 200 200" aria-hidden="true"><path d="M100 14a86 86 0 1 1 0 172a86 86 0 1 1 0-172z M100 23a9 9 0 1 0 0 18a9 9 0 1 0 0-18z" fill="#ffffff" fill-opacity=".14" fill-rule="evenodd"/><path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="#ffd60a" stroke-width="7" stroke-linecap="round" opacity=".9"/><path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="#ffd60a" stroke-width="7" stroke-linecap="round" opacity=".55"/><path d="M100 52c-26 0-46 19.6-46 45.2C54 128 100 166 100 166s46-38 46-68.8C146 71.6 126 52 100 52z" fill="#ffd60a"/><path d="M100 96c-11.5 0-20.5 10.6-20.5 18.6 0 6.6 5.9 9.6 11 9.6 4.4 0 6.2-2.5 9.5-2.5s5.1 2.5 9.5 2.5c5.1 0 11-3 11-9.6 0-8-9-18.6-20.5-18.6z M82.4 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M104.8 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M70.2 99a5.6 7.2 -20 1 0 11.2 0a5.6 7.2 -20 1 0 -11.2 0z M118.6 99a5.6 7.2 20 1 0 11.2 0a5.6 7.2 20 1 0 -11.2 0z" fill="#0c4a55"/></svg>
-    <span>TrackMyPet</span>
+    <svg viewBox="0 0 200 200" aria-hidden="true"><path d="M100 14a86 86 0 1 1 0 172a86 86 0 1 1 0-172z M100 23a9 9 0 1 0 0 18a9 9 0 1 0 0-18z" fill="#00b2c3" fill-rule="evenodd"/><path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="#ffd21f" stroke-width="7" stroke-linecap="round"/><path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="#ff6b4a" stroke-width="7" stroke-linecap="round"/><path d="M100 52c-26 0-46 19.6-46 45.2C54 128 100 166 100 166s46-38 46-68.8C146 71.6 126 52 100 52z" fill="#073b4c" opacity=".18" transform="translate(3 5)"/><path d="M100 52c-26 0-46 19.6-46 45.2C54 128 100 166 100 166s46-38 46-68.8C146 71.6 126 52 100 52z" fill="#ffd21f"/><path d="M100 96c-11.5 0-20.5 10.6-20.5 18.6 0 6.6 5.9 9.6 11 9.6 4.4 0 6.2-2.5 9.5-2.5s5.1 2.5 9.5 2.5c5.1 0 11-3 11-9.6 0-8-9-18.6-20.5-18.6z M82.4 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M104.8 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M70.2 99a5.6 7.2 -20 1 0 11.2 0a5.6 7.2 -20 1 0 -11.2 0z M118.6 99a5.6 7.2 20 1 0 11.2 0a5.6 7.2 20 1 0 -11.2 0z" fill="#073b4c"/></svg>
+    <span>Track<b>MyPet</b></span>
   </a>
   <label class="search"><span class="sr">Search</span>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
@@ -30,7 +31,7 @@
   </label>
   <div class="actions">
     <a class="btn red sm" href="#lost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9.5"/></svg><span class="label">Report lost</span></a>
-    <a class="btn primary sm found-top" href="#found" style="background:#ffffff26;color:#fff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span class="label">I found a pet</span></a>
+    <a class="btn primary sm found-top" href="#found"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span class="label">I found a pet</span></a>
     <a class="iconbtn" href="#alerts" aria-label="Alerts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 16V11a6 6 0 1112 0v5l2 2H4z"/><path d="M10 20a2 2 0 004 0"/></svg><span class="badge" id="bell" hidden>0</span></a>
     <a href="#profile" id="meAvatar" class="avatar" style="background:#e76f51" aria-label="Your profile">?</a>
   </div>

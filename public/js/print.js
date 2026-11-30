@@ -62,7 +62,7 @@
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: "pt", format: "letter" });
     const W = 612, H = 792, M = 36;
-    const red = [214, 40, 40];
+    const red = [239, 43, 45];
     // header band
     doc.setFillColor(...red); doc.rect(0, 0, W, 112, "F");
     doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(74);
@@ -84,7 +84,7 @@
     doc.setTextColor(20, 20, 20); doc.setFont("helvetica", "bold"); doc.setFontSize(40);
     doc.text(pet.name || "Unnamed", M, y);
     if (info.reward) {
-      doc.setFillColor(255, 214, 10); doc.roundedRect(W - M - 190, y - 32, 190, 42, 8, 8, "F");
+      doc.setFillColor(255, 210, 31); doc.roundedRect(W - M - 190, y - 32, 190, 42, 8, 8, "F");
       doc.setFontSize(22); doc.text(`REWARD ${info.reward}`.slice(0, 18), W - M - 95, y - 4, { align: "center" });
     }
     y += 24;
@@ -108,7 +108,7 @@
     if (logo) { doc.addImage(logo, "PNG", M, 596, 150, 37.5); doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(110); doc.text("Report sightings on TrackMyPet", M + 160, 620); }
     // contact band
     const cy = 640;
-    doc.setFillColor(20, 20, 20); doc.rect(0, cy, W, 58, "F");
+    doc.setFillColor(7, 59, 76); doc.rect(0, cy, W, 58, "F");
     doc.setTextColor(255); doc.setFont("helvetica", "bold"); doc.setFontSize(24);
     const contact = [info.phone, info.email].filter(Boolean).join("   ");
     doc.text(contact || "Report on TrackMyPet", W / 2, cy + 37, { align: "center" });

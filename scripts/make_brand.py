@@ -24,7 +24,7 @@ BRAND = os.path.join(ROOT, "brand"); TAGS = os.path.join(BRAND, "tags")
 os.makedirs(TAGS, exist_ok=True)
 BASE = sys.argv[1] if len(sys.argv) > 1 else "https://claude.ai/artifact/UTwLneoXwNTk42kgt3ATz3"
 COUNT = int(sys.argv[2]) if len(sys.argv) > 2 else 10
-TEAL, DEEP, YELLOW, INK = "#0c6b78", "#0c4a55", "#ffd60a", "#17191a"
+TEAL, DEEP, YELLOW, INK, NAVY, CORAL = "#00a3b4", "#00b2c3", "#ffd21f", "#073b4c", "#073b4c", "#ff6b4a"
 
 # ------------------------------------------------------------------ outlined text
 def text_path(txt, font_file, size, x=0, y=0, tracking=0):
@@ -51,9 +51,10 @@ def mark(color=True, size=None):
     w = f' width="{size}" height="{size}"' if size else ""
     if color:
         body = (f'<path d="{DISC}" fill="{DEEP}" fill-rule="evenodd"/>'
-                f'<path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="{YELLOW}" stroke-width="7" stroke-linecap="round" opacity=".9"/>'
-                f'<path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="{YELLOW}" stroke-width="7" stroke-linecap="round" opacity=".55"/>'
-                f'<path d="{PIN}" fill="{YELLOW}"/><path d="{PAW}" fill="{DEEP}"/>')
+                f'<path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="{YELLOW}" stroke-width="7" stroke-linecap="round"/>'
+                f'<path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="{CORAL}" stroke-width="7" stroke-linecap="round"/>'
+                f'<path d="{PIN}" fill="{NAVY}" opacity=".18" transform="translate(3 5)"/>'
+                f'<path d="{PIN}" fill="{YELLOW}"/><path d="{PAW}" fill="{NAVY}"/>')
     else:  # one colour: everything that's "ink" gets engraved
         body = (f'<path d="{DISC} M100 22a78 78 0 1 0 0.01 0z" fill="#000" fill-rule="evenodd" opacity="0"/>'
                 f'<circle cx="100" cy="100" r="82" fill="none" stroke="#000" stroke-width="8"/>'
@@ -63,11 +64,14 @@ def mark(color=True, size=None):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"{w}>{body}</svg>'
 
 def app_icon():
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="{DEEP}"/>'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="ib" x1="0" y1="0" x2="1" y2="1">'
+            f'<stop offset="0" stop-color="#19d3e3"/><stop offset="1" stop-color="#0096b4"/></linearGradient></defs>'
+            f'<rect width="200" height="200" fill="url(#ib)"/>'
             f'<g transform="translate(100 108) scale(1.08) translate(-100 -108)">'
-            f'<path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="{YELLOW}" stroke-width="7" stroke-linecap="round" opacity=".9"/>'
-            f'<path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="{YELLOW}" stroke-width="7" stroke-linecap="round" opacity=".55"/>'
-            f'<path d="{PIN}" fill="{YELLOW}"/><path d="{PAW}" fill="{DEEP}"/></g></svg>')
+            f'<path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="{YELLOW}" stroke-width="7" stroke-linecap="round"/>'
+            f'<path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="{CORAL}" stroke-width="7" stroke-linecap="round"/>'
+            f'<path d="{PIN}" fill="{NAVY}" opacity=".22" transform="translate(3 6)"/>'
+            f'<path d="{PIN}" fill="{YELLOW}"/><path d="{PAW}" fill="{NAVY}"/></g></svg>')
 
 def horizontal():
     d1, w1 = text_path("Track", "figtree-latin-800-normal.woff", 92, 218, 132)
@@ -75,7 +79,7 @@ def horizontal():
     W = int(218 + w1 + w2 + 10)
     inner = mark().split(">", 1)[1].rsplit("</svg>", 1)[0]
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 200" width="{W}" height="200">'
-            f'<g>{inner}</g><path d="{d1}" fill="{INK}"/><path d="{d2}" fill="{TEAL}"/></svg>')
+            f'<g>{inner}</g><path d="{d1}" fill="{NAVY}"/><path d="{d2}" fill="{TEAL}"/></svg>')
 
 # ------------------------------------------------------------------ 30 mm engraving art (units = mm)
 def tag_front():

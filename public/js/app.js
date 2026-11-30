@@ -25,7 +25,7 @@ function timeAgo(t) {
   const d = Math.round(h / 24); if (d < 8) return d + " d ago";
   return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
-const COLORS = ["#e76f51", "#2a9d8f", "#8d5fd3", "#d1495b", "#00798c", "#edae49", "#3d5a80", "#6a994e"];
+const COLORS = ["#ff6b4a", "#00a3b4", "#7c5cff", "#ef476f", "#0096c7", "#f4a100", "#2563eb", "#22a06b"];
 function colorFor(id) { let h = 0; for (const c of String(id || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; }
 function initials(n) { return (String(n || "?").trim().split(/\s+/).map((w) => w[0]).join("").slice(0, 2) || "?").toUpperCase(); }
 function avatar(id, name, size) { return `<span class="avatar" style="background:${colorFor(id)}${size ? `;width:${size}px;height:${size}px` : ""}">${esc(initials(name))}</span>`; }
@@ -847,10 +847,10 @@ function tagMap(tag) {
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map of ${esc(tag.petName || "pet")}'s recent locations">
     <g class="streets" stroke-width="9" opacity=".9">${streets}</g>
     <rect class="park" x="${W * 0.62}" y="${H * 0.08}" width="${W * 0.22}" height="${H * 0.2}" rx="10"/>
-    <circle cx="${X(0)}" cy="${Y(0)}" r="${r * k}" fill="rgb(12 107 120 / .10)" stroke="#0c6b78" stroke-width="2" stroke-dasharray="6 5"/>
-    <g transform="translate(${X(0) - 11},${Y(0) - 11})"><rect width="22" height="22" rx="6" fill="#0c4a55"/><path d="M5 12l6-5 6 5v6H5z" fill="#fff"/></g>
-    ${P.length > 1 ? `<polyline points="${P.map((p) => `${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(" ")}" fill="none" stroke="#d62828" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" opacity=".8"/>` : ""}
-    ${last ? `<circle class="pulse" cx="${X(last.x)}" cy="${Y(last.y)}" r="14" fill="#d62828"/><circle cx="${X(last.x)}" cy="${Y(last.y)}" r="8" fill="#d62828" stroke="#fff" stroke-width="3"/>` : ""}
+    <circle cx="${X(0)}" cy="${Y(0)}" r="${r * k}" fill="rgb(0 163 180 / .12)" stroke="#00a3b4" stroke-width="2" stroke-dasharray="6 5"/>
+    <g transform="translate(${X(0) - 11},${Y(0) - 11})"><rect width="22" height="22" rx="6" fill="#073b4c"/><path d="M5 12l6-5 6 5v6H5z" fill="#fff"/></g>
+    ${P.length > 1 ? `<polyline points="${P.map((p) => `${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(" ")}" fill="none" stroke="#ef2b2d" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" opacity=".8"/>` : ""}
+    ${last ? `<circle class="pulse" cx="${X(last.x)}" cy="${Y(last.y)}" r="14" fill="#ef2b2d"/><circle cx="${X(last.x)}" cy="${Y(last.y)}" r="8" fill="#ef2b2d" stroke="#fff" stroke-width="3"/>` : ""}
     <text x="10" y="${H - 10}" font-size="12" fill="currentColor" opacity=".7">Safe zone ${fmtDist(r)} · scale ${fmtDist(span)} to edge</text>
   </svg>`;
 }
@@ -1007,11 +1007,11 @@ function activateForm(pets, idTag) {
 function tagIllustration() {
   return `<svg viewBox="0 0 520 200" style="width:100%;height:auto;max-height:220px" role="img" aria-label="Illustration of the TrackMyPet Live Tag on a collar">
     <defs><linearGradient id="tg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#14707d"/><stop offset="1" stop-color="#0a3f48"/></linearGradient></defs>
-    <path d="M0 70 Q260 40 520 70 L520 98 Q260 68 0 98Z" fill="#d62828"/>
+    <path d="M0 70 Q260 40 520 70 L520 98 Q260 68 0 98Z" fill="#ef2b2d"/>
     <path d="M0 70 Q260 40 520 70" stroke="#fff" stroke-opacity=".35" stroke-width="2" fill="none" stroke-dasharray="6 6"/>
     <rect x="196" y="44" width="128" height="34" rx="8" fill="#9aa3a6"/>
     <ellipse cx="260" cy="190" rx="70" ry="8" fill="#000" opacity=".12"/>
-    <g transform="translate(196 58) scale(0.64)"><path d="M100 14a86 86 0 1 1 0 172a86 86 0 1 1 0-172z M100 23a9 9 0 1 0 0 18a9 9 0 1 0 0-18z" fill="#0c4a55" fill-rule="evenodd"/><path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="#ffd60a" stroke-width="7" stroke-linecap="round" opacity=".9"/><path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="#ffd60a" stroke-width="7" stroke-linecap="round" opacity=".55"/><path d="M100 52c-26 0-46 19.6-46 45.2C54 128 100 166 100 166s46-38 46-68.8C146 71.6 126 52 100 52z" fill="#ffd60a"/><path d="M100 96c-11.5 0-20.5 10.6-20.5 18.6 0 6.6 5.9 9.6 11 9.6 4.4 0 6.2-2.5 9.5-2.5s5.1 2.5 9.5 2.5c5.1 0 11-3 11-9.6 0-8-9-18.6-20.5-18.6z M82.4 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M104.8 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M70.2 99a5.6 7.2 -20 1 0 11.2 0a5.6 7.2 -20 1 0 -11.2 0z M118.6 99a5.6 7.2 20 1 0 11.2 0a5.6 7.2 20 1 0 -11.2 0z" fill="#0c4a55"/></g>
+    <g transform="translate(196 58) scale(0.64)"><path d="M100 14a86 86 0 1 1 0 172a86 86 0 1 1 0-172z M100 23a9 9 0 1 0 0 18a9 9 0 1 0 0-18z" fill="#00b2c3" fill-rule="evenodd"/><path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="#ffd21f" stroke-width="7" stroke-linecap="round"/><path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="#ff6b4a" stroke-width="7" stroke-linecap="round"/><path d="M100 52c-26 0-46 19.6-46 45.2C54 128 100 166 100 166s46-38 46-68.8C146 71.6 126 52 100 52z" fill="#073b4c" opacity=".18" transform="translate(3 5)"/><path d="M100 52c-26 0-46 19.6-46 45.2C54 128 100 166 100 166s46-38 46-68.8C146 71.6 126 52 100 52z" fill="#ffd21f"/><path d="M100 96c-11.5 0-20.5 10.6-20.5 18.6 0 6.6 5.9 9.6 11 9.6 4.4 0 6.2-2.5 9.5-2.5s5.1 2.5 9.5 2.5c5.1 0 11-3 11-9.6 0-8-9-18.6-20.5-18.6z M82.4 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M104.8 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M70.2 99a5.6 7.2 -20 1 0 11.2 0a5.6 7.2 -20 1 0 -11.2 0z M118.6 99a5.6 7.2 20 1 0 11.2 0a5.6 7.2 20 1 0 -11.2 0z" fill="#073b4c"/></g>
         <text x="350" y="118" font-size="15" font-weight="800" fill="currentColor">GPS + LTE-M</text><text x="350" y="138" font-size="13" fill="currentColor" opacity=".7">live location, 7–14 day battery</text>
     <text x="20" y="128" font-size="15" font-weight="800" fill="currentColor">QR + NFC</text><text x="20" y="148" font-size="13" fill="currentColor" opacity=".7">finder scans → you're alerted</text>
   </svg>`;
