@@ -169,7 +169,8 @@ function seedDemo() {
 async function init() {
   const data = await store.load();
   for (const c of ALL) db[c] = Object.assign({}, data[c] || {});
-  if (!Object.keys(db.pets).length && !Object.keys(db.posts).length && env.SEED_DEMO !== "0") { seedDemo(); await store.flush(); }
+  // Load the sample neighbourhood once (also into a database that already has real users), unless SEED_DEMO=0.
+  if (env.SEED_DEMO !== "0" && !db.accounts[DEMO_EMAIL] && !db.profiles["demo-maya"]) { seedDemo(); await store.flush(); }
   if (store.kind === "file" && (env.RENDER || env.RAILWAY_ENVIRONMENT)) log("WARNING: no DATABASE_URL — data is kept in a file and is lost when this server restarts. Set DATABASE_URL (see docs/DEPLOY.md).");
   log(`storage: ${store.kind}`, store.kind === "file" ? DATA_FILE : "", "·", Object.keys(db.profiles).length, "profiles,", Object.keys(db.pets).length, "pets");
 }

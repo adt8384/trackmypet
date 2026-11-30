@@ -1,19 +1,25 @@
 # Render Blueprint — Render dashboard → New → Blueprint → pick this repo.
-# Data lives in Postgres (DATABASE_URL). A free Neon database (neon.com) never expires and works with the
-# Free web instance; for no cold starts change plan to "starter" ($7/mo).
+# Always-on Starter service ($7/mo) with a 1 GB persistent disk for the database file.
+# Optional: set DATABASE_URL (e.g. a free Neon Postgres) to store data in Postgres instead of the disk file.
 services:
   - type: web
     name: trackmypet
     runtime: node
-    plan: free
+    plan: starter
     region: oregon
     buildCommand: npm ci --omit=dev
     startCommand: node server/server.js
     healthCheckPath: /api/health
     autoDeploy: true
+    disk:
+      name: trackmypet-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: DATA_FILE
+        value: /var/data/db.json
       - key: DATABASE_URL
         sync: false
       - key: TAG_SECRET

@@ -18,9 +18,11 @@ node --test server/                   # API tests
 python3 scripts/e2e.py http://localhost:8080 /tmp/shots   # optional browser smoke test (Playwright)
 ```
 
-## 2. Easiest: Render + Neon (no command line, $0 to start)
+## 2. Easiest: Render (no command line)
 
-**Why a database:** Render's free web instance has no permanent disk, so anything saved to a file disappears whenever it sleeps or restarts. TrackMyPet keeps its data in Postgres when `DATABASE_URL` is set. Neon's free Postgres doesn't expire.
+`render.yaml` creates an always-on **Starter** service ($7/mo) with a **1 GB disk** at `/var/data`, so data survives restarts. Check `https://YOUR-SERVICE.onrender.com/api/health`; `"persistent":true` means you're safe.
+
+**Optional: Postgres instead of the disk file.** Use this if you want to run on Render's free instance (no disk, sleeps when idle) or want proper database backups. Set `DATABASE_URL` and TrackMyPet stores everything in Postgres. Neon's free Postgres doesn't expire.
 
 **A. Create the database (Neon, free)**
 1. Sign up at <https://neon.com> (GitHub login works) → **Create project** → name `trackmypet`, region **AWS US West (Oregon)** (same region as Render).
@@ -29,10 +31,10 @@ python3 scripts/e2e.py http://localhost:8080 /tmp/shots   # optional browser smo
 **B. Connect it on Render**
 1. Render dashboard → your **trackmypet** service → **Environment** → **Add environment variable**: `DATABASE_URL` = the Neon string → **Save, rebuild and deploy**.
    (New setup instead? **New → Blueprint** → pick this repo; `render.yaml` asks for `DATABASE_URL`, `SUPPORT_EMAIL` and `ANTHROPIC_API_KEY`.)
-2. When it shows **Live**, open `https://trackmypet.onrender.com/api/health` and check it says `"storage":"postgres"`.
-3. The first start on an empty database loads the illustrated **San Carlos sample neighbourhood** and a demo login (`maya.demo@example.com` / `trackmypet-demo`). Set `SEED_DEMO=0` before launch to skip it, and change `DEMO_PASSWORD`, or delete the demo posts once real users arrive.
+2. When it shows **Live**, open `https://trackmypet.onrender.com/api/health` and check it says `"storage":"postgres"`. (Data already in the disk file isn't copied over automatically.)
+3. On first start the server loads the illustrated **San Carlos sample neighbourhood** and a demo login (`maya.demo@example.com` / `trackmypet-demo`). Set `SEED_DEMO=0` before launch to skip it, and change `DEMO_PASSWORD`, or delete the demo posts once real users arrive.
 
-**Free vs paid:** the free web instance sleeps after 15 minutes without visitors, and the next visit takes about a minute to wake it. For a real launch switch the service to **Starter ($7/mo)**: Settings → Instance type.
+**Free vs paid:** the free web instance sleeps after 15 minutes without visitors (the next visit takes about a minute) and has no disk, so it needs `DATABASE_URL`. Starter is always on.
 
 | Variable | Purpose |
 |---|---|
