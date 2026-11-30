@@ -39,6 +39,16 @@
     } catch (e) { return null; }
   }
 
+  const logoCache = {};
+  async function asset(path) {
+    if (logoCache[path] !== undefined) return logoCache[path];
+    try {
+      const blob = await (await fetch(path)).blob();
+      logoCache[path] = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); });
+    } catch (e) { logoCache[path] = null; }
+    return logoCache[path];
+  }
+
   function imgSize(dataUrl) {
     return new Promise((res) => { const i = new Image(); i.onload = () => res([i.naturalWidth, i.naturalHeight]); i.onerror = () => res([1, 1]); i.src = dataUrl; });
   }
@@ -94,6 +104,8 @@
     doc.addImage(qr, "PNG", W - M - 130, 478, 130, 130);
     doc.setFontSize(9); doc.setTextColor(90);
     doc.text("Scan to report a sighting", W - M - 65, 618, { align: "center" });
+    const logo = await asset("logo-horizontal.png");
+    if (logo) { doc.addImage(logo, "PNG", M, 596, 150, 37.5); doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(110); doc.text("Report sightings on TrackMyPet", M + 160, 620); }
     // contact band
     const cy = 640;
     doc.setFillColor(20, 20, 20); doc.rect(0, cy, W, 58, "F");
@@ -121,19 +133,22 @@
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: "pt", format: "letter" });
     const qr = qrPng(url, 500);
+    const logo = await asset("logo-horizontal.png"), markImg = await asset("logo-mark.png");
+    if (logo) doc.addImage(logo, "PNG", 36, 18, 104, 26);
     doc.setFont("helvetica", "bold"); doc.setFontSize(16);
-    doc.text(`TrackMyPet QR tags — ${pet.name || "pet"}`, 36, 40);
+    doc.text(`QR collar tags — ${pet.name || "pet"}`, logo ? 150 : 36, 38);
     doc.setFont("helvetica", "normal"); doc.setFontSize(10);
     doc.text("Cut out, laminate or print on waterproof sticker stock, and attach to the collar. Anyone who scans it alerts you instantly.", 36, 56);
     const cols = 3, rows = 4, d = 150, gx = (612 - cols * d) / (cols + 1), top = 80, gy = 22;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const x = gx + c * (d + gx), y = top + r * (d + gy);
       doc.setDrawColor(200); doc.circle(x + d / 2, y + d / 2, d / 2);
-      doc.addImage(qr, "PNG", x + 30, y + 16, d - 60, d - 60);
+      if (markImg) doc.addImage(markImg, "PNG", x + d / 2 - 9, y + 6, 18, 18);
+      doc.addImage(qr, "PNG", x + 36, y + 26, d - 72, d - 72);
       doc.setFontSize(11); doc.setFont("helvetica", "bold");
-      doc.text(`I'm ${pet.name || "lost"}! Scan me`, x + d / 2, y + d - 30, { align: "center" });
+      doc.text(`I'm ${pet.name || "lost"}! Scan me`, x + d / 2, y + d - 26, { align: "center" });
       doc.setFont("helvetica", "normal"); doc.setFontSize(9);
-      if (phone) doc.text(phone, x + d / 2, y + d - 17, { align: "center" });
+      if (phone) doc.text(phone, x + d / 2, y + d - 14, { align: "center" });
     }
     return doc.output("blob");
   }

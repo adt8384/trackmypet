@@ -1,4 +1,6 @@
-# TrackMyPet 🐾
+# TrackMyPet
+
+![TrackMyPet](brand/logo-horizontal.png)
 
 A neighbourhood network for lost pets — Nextdoor-style feed, AI photo matching, printable flyers and a live-location collar tag.
 
@@ -32,7 +34,8 @@ server/server.js   zero-dependency Node server: REST API, Claude vision proxy, T
                    tag ping endpoint (HMAC-signed), QR redirect, Stripe webhook
 server/*.test.js   API tests (node --test)
 hardware/          TAG_PLAN.md (BOM, firmware, manufacturing roadmap), tag_simulator.js
-docs/              PRICING.md (unit economics), DEPLOY.md (hosting, App Store/Play via Capacitor)
+brand/             logo (colour, one-colour, wordmark, app icon) + 30 mm ID-tag engraving art and tag IDs
+docs/              APP_STORE.md (iPhone launch steps), PRICING.md (unit economics), DEPLOY.md (hosting, App Store/Play via Capacitor)
 scripts/           sample data, Playwright end-to-end tests
 ```
 
@@ -45,6 +48,11 @@ npm test                     # API tests
 ```
 
 Set `ANTHROPIC_API_KEY` for photo matching, `TWILIO_*` / `SENDGRID_API_KEY` for real texts and e-mails. See `docs/DEPLOY.md`.
+
+## ID tags (first 10)
+
+`brand/tags/engraving-sheet.pdf` has 10 tag fronts and backs at 1:1 scale for a 30 mm disc. Black is engraved; the red hairline is the blank's outline. `brand/tags/tag-ids.csv` lists each tag's ID and QR link. Register a tag in the app under **Live tags → Activate an ID tag**.
+Point the QR codes at your own domain before engraving: `python3 scripts/make_brand.py https://yourdomain.com` (the tag IDs stay the same).
 
 ## Pricing in one line
 

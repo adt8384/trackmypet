@@ -867,18 +867,25 @@ routes.tags = function () {
         <p style="margin:0">The TrackMyPet Live Tag clips onto any collar. It reports GPS location over LTE-M, alerts you the moment your pet leaves its safe zone, and switches to 10-second updates in Lost Mode. Anyone who finds your pet can scan its QR code to alert you.</p>
         <div class="row"><a class="btn primary" href="#plans">Get Premium — tag included with annual plan</a></div>
       </div>
+      <div class="card pad stack-sm"><div class="row between"><h3>Engraved ID tag</h3><button class="btn sm primary" id="actId">Activate an ID tag</button></div>
+        <p class="small muted" style="margin:0">Got a TrackMyPet ID tag? Enter the ID engraved on the back (TMP-XXXX-XXXX) and choose your pet. Every scan alerts you.</p>
+        ${mine.map((t) => { const p = petById(t.petId) || {}; return `<div class="row between" style="border-top:1px solid var(--line);padding-top:8px"><span><b>${esc(t.id)}</b> · ${esc(p.name || "no pet")} <span class="small muted">· ${(t.scans || []).length} scans</span></span><button class="btn sm ghost" data-unid="${esc(t.id)}">Unlink</button></div>`; }).join("")}
+      </div>
       <div class="card pad stack-sm"><h3>Free: print your own QR collar tag</h3><p class="small muted" style="margin:0">Every pet gets a QR code. Print a sheet of tags, laminate one and attach it to the collar — scans alert you instantly.</p>
         <div class="row">${pets.length ? pets.map((p) => `<button class="btn sm" data-qr="${esc(p.id)}">${esc(p.name)} QR tags (PDF)</button>`).join("") : `<a class="btn sm" href="#pets">Add a pet first</a>`}</div></div>
     </div>`;
+    $("#actId").onclick = () => (pets.length ? activateForm(pets, true) : toast("Add a pet first"));
+    $$("[data-unid]").forEach((b) => (b.onclick = () => { const t = S.tags.find((x) => x.id === b.dataset.unid); if (t) confirmBox("Unlink this tag?", "Scans will stop alerting you until you activate it again.", "Unlink", () => guard(async () => { if (t.petId && petById(t.petId)) await S.P.update("pets", t.petId, { tagId: "" }); await S.P.remove("tags", t.id); }, "Tag unlinked")); }));
     $$("[data-qr]").forEach((b) => (b.onclick = async () => { const p = petById(b.dataset.qr); const c = p.contact || {}; try { await S.P.download(`${p.name}-qr-tags.pdf`, await PrintKit.tagSheetPdf(p, petUrl(p), c.showPhone ? c.phone : "")); } catch (e) { toast("Couldn't save the PDF here"); } }));
     return;
   }
   $("#view").innerHTML = `<div class="stack">
     <div class="row between"><h1>Live tags</h1><button class="btn primary" id="actBtn">+ Activate a tag</button></div>
-    ${mine.length ? mine.map((t) => tagCard(t)).join("") : `<div class="card pad stack">${tagIllustration()}<p>Activate the tag that came with your membership: enter the ID printed on the back (TMP-XXXX-XXXX) and choose the pet wearing it.</p></div>`}
+    ${mine.filter((t) => t.kind === "id").length ? `<div class="card pad small">ID tags: ${mine.filter((t) => t.kind === "id").map((t) => `<b>${esc(t.id)}</b> (${esc((petById(t.petId) || {}).name || "—")}, ${(t.scans || []).length} scans)`).join(" · ")}</div>` : ""}
+    ${mine.filter((t) => t.kind !== "id").length ? mine.filter((t) => t.kind !== "id").map((t) => tagCard(t)).join("") : `<div class="card pad stack">${tagIllustration()}<p>Activate the tag that came with your membership: enter the ID printed on the back (TMP-XXXX-XXXX) and choose the pet wearing it.</p></div>`}
   </div>`;
   $("#actBtn").onclick = () => activateForm(pets);
-  mine.forEach((t) => bindTag(t));
+  mine.filter((t) => t.kind !== "id").forEach((t) => bindTag(t));
 };
 
 function tagCard(t) {
@@ -975,21 +982,21 @@ function zoneForm(tag) {
   });
 }
 
-function activateForm(pets) {
+function activateForm(pets, idTag) {
   const demoId = "TMP-" + Platform.uid().slice(0, 4).toUpperCase() + "-" + Platform.uid().slice(0, 4).toUpperCase();
   openModal("Activate a tag", `<form id="af" class="stack">
     <div class="field"><label class="lbl" for="a1">Tag ID (on the back of the tag)</label><input class="in" id="a1" name="id" required pattern="[A-Za-z0-9\\-]{6,20}" placeholder="TMP-XXXX-XXXX" style="text-transform:uppercase"></div>
-    <button type="button" class="btn sm" id="demoId">No tag yet? Create a demo tag</button>
+    ${idTag ? "" : `<button type="button" class="btn sm" id="demoId">No tag yet? Create a demo tag</button>`}
     <div class="field"><label class="lbl" for="a2">Pet wearing it</label><select class="in" id="a2" name="pet" required>${pets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></div>
     ${pets.length ? "" : `<p class="small">Add a pet first.</p>`}
     <button class="btn primary" ${pets.length ? "" : "disabled"}>Activate</button></form>`, () => {
-    $("#demoId").onclick = () => ($("#a1").value = demoId);
+    if ($("#demoId")) $("#demoId").onclick = () => ($("#a1").value = demoId);
     $("#af").addEventListener("submit", async (e) => {
       e.preventDefault(); const d = formData(e.target);
       const id = d.id.toUpperCase().replace(/[^A-Z0-9-]/g, "");
       if (S.tags.some((t) => t.id === id && t.ownerId !== S.me)) { toast("That tag is registered to someone else"); return; }
       const ok = await guard(async () => {
-        await S.P.set("tags", id, { ownerId: S.me, petId: d.pet, activatedAt: now(), lostMode: false, safeZone: { lat: DEFAULT_HOME.lat, lng: DEFAULT_HOME.lng, radius: 150 }, history: [], scans: [], lastPing: null });
+        await S.P.set("tags", id, { ownerId: S.me, petId: d.pet, kind: idTag ? "id" : "live", activatedAt: now(), lostMode: false, safeZone: { lat: DEFAULT_HOME.lat, lng: DEFAULT_HOME.lng, radius: 150 }, history: [], scans: [], lastPing: null });
         await S.P.update("pets", d.pet, { tagId: id });
       }, "Tag activated");
       if (ok) closeModal();
@@ -1004,12 +1011,8 @@ function tagIllustration() {
     <path d="M0 70 Q260 40 520 70" stroke="#fff" stroke-opacity=".35" stroke-width="2" fill="none" stroke-dasharray="6 6"/>
     <rect x="196" y="44" width="128" height="34" rx="8" fill="#9aa3a6"/>
     <ellipse cx="260" cy="190" rx="70" ry="8" fill="#000" opacity=".12"/>
-    <rect x="200" y="62" width="120" height="122" rx="34" fill="url(#tg)"/>
-    <rect x="204" y="66" width="112" height="114" rx="31" fill="none" stroke="#fff" stroke-opacity=".25"/>
-    <rect x="225" y="88" width="70" height="70" rx="8" fill="#fff"/>
-    <g fill="#111">${[[0, 0], [0, 1], [1, 0], [5, 0], [6, 0], [6, 1], [0, 5], [0, 6], [1, 6], [3, 2], [2, 3], [4, 4], [3, 4], [5, 5], [6, 6], [4, 2], [2, 5], [5, 3]].map(([x, y]) => `<rect x="${231 + x * 8.4}" y="${94 + y * 8.4}" width="8" height="8"/>`).join("")}</g>
-    <circle cx="300" cy="76" r="4" fill="#ffd60a"/>
-    <text x="350" y="118" font-size="15" font-weight="800" fill="currentColor">GPS + LTE-M</text><text x="350" y="138" font-size="13" fill="currentColor" opacity=".7">live location, 7–14 day battery</text>
+    <g transform="translate(196 58) scale(0.64)"><path d="M100 14a86 86 0 1 1 0 172a86 86 0 1 1 0-172z M100 23a9 9 0 1 0 0 18a9 9 0 1 0 0-18z" fill="#0c4a55" fill-rule="evenodd"/><path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="#ffd60a" stroke-width="7" stroke-linecap="round" opacity=".9"/><path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="#ffd60a" stroke-width="7" stroke-linecap="round" opacity=".55"/><path d="M100 52c-26 0-46 19.6-46 45.2C54 128 100 166 100 166s46-38 46-68.8C146 71.6 126 52 100 52z" fill="#ffd60a"/><path d="M100 96c-11.5 0-20.5 10.6-20.5 18.6 0 6.6 5.9 9.6 11 9.6 4.4 0 6.2-2.5 9.5-2.5s5.1 2.5 9.5 2.5c5.1 0 11-3 11-9.6 0-8-9-18.6-20.5-18.6z M82.4 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M104.8 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M70.2 99a5.6 7.2 -20 1 0 11.2 0a5.6 7.2 -20 1 0 -11.2 0z M118.6 99a5.6 7.2 20 1 0 11.2 0a5.6 7.2 20 1 0 -11.2 0z" fill="#0c4a55"/></g>
+        <text x="350" y="118" font-size="15" font-weight="800" fill="currentColor">GPS + LTE-M</text><text x="350" y="138" font-size="13" fill="currentColor" opacity=".7">live location, 7–14 day battery</text>
     <text x="20" y="128" font-size="15" font-weight="800" fill="currentColor">QR + NFC</text><text x="20" y="148" font-size="13" fill="currentColor" opacity=".7">finder scans → you're alerted</text>
   </svg>`;
 }
