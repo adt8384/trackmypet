@@ -107,19 +107,26 @@
     const listeners = {};
     const cache = {};
     let me = null;
+    let token = "";
+    try { token = localStorage.getItem("tmp_token") || ""; } catch (e) { /* ignore */ }
     async function req(method, url, body) {
       const r = await fetch(API + url, {
         method,
-        headers: Object.assign({ "Content-Type": "application/json" }, me ? { "X-User-Id": me } : {}),
+        headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}),
         body: body ? JSON.stringify(body) : undefined,
       });
-      if (!r.ok) throw new Error((await r.text()) || r.statusText);
+      if (!r.ok) {
+        let msg = r.statusText; try { const j = await r.json(); msg = j.error || msg; } catch (e) { /* text */ }
+        const err = new Error(msg); err.status = r.status; err.code = r.status === 401 ? "auth" : r.status === 429 ? "rate_limited" : "server";
+        throw err;
+      }
       return r.status === 204 ? null : r.json();
     }
+    function setToken(t) { token = t || ""; try { t ? localStorage.setItem("tmp_token", t) : localStorage.removeItem("tmp_token"); } catch (e) { /* ignore */ } }
     async function poll(coll) {
       try {
         let url = "/api/" + coll;
-        if (coll === "notifications") url += "?to=" + encodeURIComponent(me || "-");
+        if (coll === "notifications" && !me) { const empty = "[]"; if (cache[coll] !== empty) { cache[coll] = empty; (listeners[coll] || []).forEach((cb) => cb([])); } return; }
         const rows = await req("GET", url);
         const sig = JSON.stringify(rows);
         if (sig !== cache[coll]) { cache[coll] = sig; (listeners[coll] || []).forEach((cb) => cb(rows)); }
@@ -130,10 +137,25 @@
     return {
       mode: "server",
       async init() {
-        try { me = localStorage.getItem("tmp_uid"); } catch (e) { /* ignore */ }
-        if (!me) { me = uid("u_"); try { localStorage.setItem("tmp_uid", me); } catch (e) { /* ignore */ } }
-        return { userId: me, platformName: "", canWrite: true };
+        let email = "", health = {};
+        try { health = await req("GET", "/api/health"); } catch (e) { /* offline */ }
+        if (token) {
+          try { const m = await req("GET", "/api/auth/me"); me = m.uid; email = m.email; }
+          catch (e) { if (e.status === 401) setToken(""); }
+        }
+        return { userId: me, email, platformName: "", canWrite: !!me, demoLogin: health.demoLogin || "", persistent: health.persistent !== false };
       },
+      auth: {
+        async login(email, password) { const r = await req("POST", "/api/auth/login", { email, password }); setToken(r.token); return r; },
+        async signup(data) {
+          let claimId = ""; try { claimId = localStorage.getItem("tmp_uid") || ""; } catch (e) { /* ignore */ }
+          const r = await req("POST", "/api/auth/signup", Object.assign({ claimId }, data)); setToken(r.token);
+          try { localStorage.removeItem("tmp_uid"); } catch (e) { /* ignore */ }
+          return r;
+        },
+        async logout() { try { await req("POST", "/api/auth/logout"); } catch (e) { /* ignore */ } setToken(""); },
+      },
+      guestNotify: async (data) => { await req("POST", "/api/notifications", data); },
       subscribe(coll, cb) {
         (listeners[coll] = listeners[coll] || []).push(cb);
         poll(coll);

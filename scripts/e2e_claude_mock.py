@@ -62,7 +62,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.on("console", lambda m: m.type == "error" and "TUNNEL" not in m.text and errors.append(m.text))
     pg.goto(BASE + "/#feed"); pg.wait_for_timeout(1200)
-    pg.fill("#p1", "Avery"); pg.fill("#p2", "Maple Heights"); pg.fill("#p3", "98103"); pg.click("#prf button.btn.primary"); pg.wait_for_timeout(600)
+    pg.fill("#p1", "Avery"); pg.fill("#p2", "San Carlos"); pg.fill("#p3", "94070"); pg.click("#prf button.btn.primary"); pg.wait_for_timeout(600)
     pg.click("#seedBtn"); pg.wait_for_timeout(2500)
     assert pg.locator("article.post").count() >= 3, "seeded posts"
     pg.screenshot(path=f"{OUT}/feed.png")

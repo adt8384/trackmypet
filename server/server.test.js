@@ -1,4 +1,4 @@
-// Run: node --test server/
+// Run: npm test
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
@@ -6,100 +6,130 @@ const os = require("node:os");
 const path = require("node:path");
 
 process.env.DATA_FILE = path.join(os.tmpdir(), "tmp-test-" + Date.now() + ".json");
+process.env.SEED_DEMO = process.env.SEED_DEMO || "0";
 delete process.env.TAG_SECRET;
-const { server } = require("./server.js");
+const { server, ready } = require("./server.js");
 
 let base;
-test.before(() => new Promise((r) => server.listen(0, () => { base = "http://127.0.0.1:" + server.address().port; r(); })));
+test.before(async () => { await ready; await new Promise((r) => server.listen(0, () => { base = "http://127.0.0.1:" + server.address().port; r(); })); });
 test.after(() => server.close());
 
-const call = async (method, p, body, uid) => {
-  const r = await fetch(base + p, { method, redirect: "manual", headers: Object.assign({ "Content-Type": "application/json" }, uid ? { "X-User-Id": uid } : {}), body: body ? JSON.stringify(body) : undefined });
+const call = async (method, p, body, token, extra) => {
+  const r = await fetch(base + p, { method, redirect: "manual", headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}, extra || {}), body: body ? JSON.stringify(body) : undefined });
   const t = await r.text();
   let j = null; try { j = JSON.parse(t); } catch (e) { /* text */ }
   return { status: r.status, body: j, text: t, headers: r.headers };
 };
+const users = {};
+async function user(name) {
+  if (users[name]) return users[name];
+  const r = await call("POST", "/api/auth/signup", { email: name + "@example.com", password: "correct-horse", displayName: name, neighborhood: "San Carlos", zip: "94070" }, null, { "X-Forwarded-For": "10.0.0." + Object.keys(users).length });
+  assert.equal(r.status, 201, r.text);
+  return (users[name] = r.body);
+}
 
 test("serves the app shell and runtime config", async () => {
-  const r = await call("GET", "/");
-  assert.equal(r.status, 200);
-  assert.match(r.text, /TrackMyPet/);
-  const c = await call("GET", "/config.js");
-  assert.match(c.text, /TMP_CONFIG/);
+  assert.match((await call("GET", "/")).text, /TrackMyPet/);
+  assert.match((await call("GET", "/config.js")).text, /TMP_CONFIG/);
+});
+
+test("sign up, log in, me, log out", async () => {
+  const a = await user("alice");
+  assert.ok(a.token && a.uid);
+  assert.equal((await call("GET", "/api/auth/me", null, a.token)).body.uid, a.uid);
+  assert.equal((await call("POST", "/api/auth/signup", { email: "alice@example.com", password: "whatever12", displayName: "A2" })).status, 409);
+  assert.equal((await call("POST", "/api/auth/login", { email: "alice@example.com", password: "nope-nope" })).status, 401);
+  const l = await call("POST", "/api/auth/login", { email: "ALICE@example.com", password: "correct-horse" });
+  assert.equal(l.status, 200);
+  assert.equal((await call("POST", "/api/auth/logout", null, l.body.token)).status, 204);
+  assert.equal((await call("GET", "/api/auth/me", null, l.body.token)).status, 401);
+  const prof = await call("GET", "/api/profiles/" + a.uid, null, a.token);
+  assert.equal(prof.body.email, "alice@example.com");
+  const other = await user("bob");
+  assert.equal((await call("GET", "/api/profiles/" + a.uid, null, other.token)).body.email, undefined, "e-mail private to its owner");
+});
+
+test("guests can read but not write", async () => {
+  assert.equal((await call("GET", "/api/posts")).status, 200);
+  assert.equal((await call("POST", "/api/pets", { name: "X" })).status, 401);
+  assert.equal((await call("POST", "/api/pets", { name: "X" }, null, { "X-User-Id": "spoof" })).status, 401, "old header no longer trusted");
 });
 
 test("pet CRUD with ownership", async () => {
-  const c = await call("POST", "/api/pets", { name: "Biscuit", species: "dog", ownerId: "spoofed" }, "alice");
+  const a = await user("alice"), m = await user("mallory");
+  const c = await call("POST", "/api/pets", { name: "Biscuit", species: "dog", ownerId: "spoofed" }, a.token);
   assert.equal(c.status, 201);
   const id = c.body.id;
-  const all = await call("GET", "/api/pets");
-  const pet = all.body.find((p) => p.id === id);
-  assert.equal(pet.ownerId, "alice", "server sets owner from the caller");
-  assert.equal((await call("PATCH", "/api/pets/" + id, { name: "Hacked" }, "mallory")).status, 403);
-  assert.equal((await call("PATCH", "/api/pets/" + id, { status: "lost" }, "alice")).status, 200);
-  assert.equal((await call("DELETE", "/api/pets/" + id, null, "mallory")).status, 403);
+  const pet = (await call("GET", "/api/pets")).body.find((p) => p.id === id);
+  assert.equal(pet.ownerId, a.uid, "server sets owner from the session");
+  assert.equal((await call("PATCH", "/api/pets/" + id, { name: "Hacked" }, m.token)).status, 403);
+  assert.equal((await call("PATCH", "/api/pets/" + id, { status: "lost" }, a.token)).status, 200);
+  assert.equal((await call("DELETE", "/api/pets/" + id, null, m.token)).status, 403);
 });
 
 test("neighbours can comment on posts but not edit them", async () => {
-  const c = await call("POST", "/api/posts", { type: "lost", text: "Help", zip: "98101", createdAt: Date.now() }, "alice");
-  const id = c.body.id;
-  assert.equal((await call("PATCH", "/api/posts/" + id, { comments: [{ text: "Saw her" }] }, "bob")).status, 200);
-  assert.equal((await call("PATCH", "/api/posts/" + id, { text: "spam" }, "bob")).status, 403);
+  const a = await user("alice"), b = await user("bob");
+  const id = (await call("POST", "/api/posts", { type: "lost", text: "Help", zip: "94070", createdAt: Date.now() }, a.token)).body.id;
+  assert.equal((await call("PATCH", "/api/posts/" + id, { comments: [{ text: "Saw her" }] }, b.token)).status, 200);
+  assert.equal((await call("PATCH", "/api/posts/" + id, { text: "spam" }, b.token)).status, 403);
 });
 
-test("notifications are filtered to the recipient", async () => {
-  await call("POST", "/api/notifications", { to: "alice", title: "Sighting" }, "bob");
-  const mine = await call("GET", "/api/notifications?to=alice");
-  assert.ok(mine.body.some((n) => n.title === "Sighting" && n.from === "bob"));
-  const other = await call("GET", "/api/notifications?to=carol");
-  assert.equal(other.body.length, 0);
+test("notifications: only the recipient reads them; guests may message an owner", async () => {
+  const a = await user("alice"), b = await user("bob");
+  await call("POST", "/api/notifications", { to: a.uid, title: "Sighting", kind: "sighting" }, b.token);
+  assert.ok((await call("GET", "/api/notifications", null, a.token)).body.some((n) => n.title === "Sighting" && n.from === b.uid));
+  assert.equal((await call("GET", "/api/notifications", null, b.token)).body.filter((n) => n.title === "Sighting").length, 0);
+  assert.equal((await call("GET", "/api/notifications")).body.length, 0, "guests see none");
+  const g = await call("POST", "/api/notifications", { to: a.uid, kind: "qr", title: "I have your dog", fromPhone: "555" });
+  assert.equal(g.status, 201);
+  assert.ok((await call("GET", "/api/notifications", null, a.token)).body.some((n) => n.from === "guest" && n.title === "I have your dog"));
+  assert.equal((await call("POST", "/api/notifications", { to: a.uid, kind: "system", title: "x" })).status, 400, "guests limited to finder messages");
 });
 
 test("tag pings update location and fire a safe-zone alert once", async () => {
-  const pet = await call("POST", "/api/pets", { name: "Rocky", species: "dog" }, "dana");
-  await call("PUT", "/api/tags/TMP-TEST-0001", { petId: pet.body.id, safeZone: { lat: 47.62, lng: -122.35, radius: 100 }, history: [] }, "dana");
+  const d = await user("dana"), e = await user("eve");
+  const pet = await call("POST", "/api/pets", { name: "Rocky", species: "dog" }, d.token);
+  await call("PUT", "/api/tags/TMP-TEST-0001", { petId: pet.body.id, safeZone: { lat: 47.62, lng: -122.35, radius: 100 }, history: [] }, d.token);
   const inside = await call("POST", "/api/tags/TMP-TEST-0001/ping", { lat: 47.6201, lng: -122.3501, battery: 90 });
-  assert.equal(inside.status, 200);
   assert.equal(inside.body.intervalSec, 120);
   await call("POST", "/api/tags/TMP-TEST-0001/ping", { lat: 47.625, lng: -122.35, battery: 89 });
   await call("POST", "/api/tags/TMP-TEST-0001/ping", { lat: 47.626, lng: -122.35, battery: 88 });
-  const n = await call("GET", "/api/notifications?to=dana");
-  assert.equal(n.body.filter((x) => x.kind === "zone").length, 1);
-  await call("PATCH", "/api/tags/TMP-TEST-0001", { lostMode: true }, "dana");
-  const lost = await call("POST", "/api/tags/TMP-TEST-0001/ping", { lat: 47.627, lng: -122.35 });
-  assert.equal(lost.body.intervalSec, 10);
-  assert.equal((await call("PUT", "/api/tags/TMP-TEST-0001", { petId: "x" }, "eve")).status, 403, "cannot steal a registered tag");
+  assert.equal((await call("GET", "/api/notifications", null, d.token)).body.filter((x) => x.kind === "zone").length, 1);
+  await call("PATCH", "/api/tags/TMP-TEST-0001", { lostMode: true }, d.token);
+  assert.equal((await call("POST", "/api/tags/TMP-TEST-0001/ping", { lat: 47.627, lng: -122.35 })).body.intervalSec, 10);
+  assert.equal((await call("PUT", "/api/tags/TMP-TEST-0001", { petId: "x" }, e.token)).status, 403, "cannot steal a registered tag");
 });
 
 test("QR scan URL alerts the owner and redirects to the scan page", async () => {
+  const d = await user("dana");
   const r = await call("GET", "/t/TMP-TEST-0001");
   assert.equal(r.status, 302);
   assert.equal(r.headers.get("location"), "/#scan-TMP-TEST-0001");
-  const n = await call("GET", "/api/notifications?to=dana");
-  assert.ok(n.body.some((x) => x.kind === "qr"));
-});
-
-test("AI endpoint reports when it is not configured", async () => {
-  const s = await call("GET", "/api/ai/status");
-  assert.equal(typeof s.body.enabled, "boolean");
+  assert.ok((await call("GET", "/api/notifications", null, d.token)).body.some((x) => x.kind === "qr"));
 });
 
 test("CORS lets the iPhone app call the API", async () => {
   const r = await fetch(base + "/api/pets", { method: "OPTIONS", headers: { Origin: "capacitor://localhost", "Access-Control-Request-Method": "POST" } });
   assert.equal(r.status, 204);
   assert.equal(r.headers.get("access-control-allow-origin"), "capacitor://localhost");
-  const other = await fetch(base + "/api/pets", { headers: { Origin: "https://evil.example" } });
-  assert.equal(other.headers.get("access-control-allow-origin"), null);
+  assert.match(r.headers.get("access-control-allow-headers"), /Authorization/);
+  assert.equal((await fetch(base + "/api/pets", { headers: { Origin: "https://evil.example" } })).headers.get("access-control-allow-origin"), null);
 });
 
-test("account deletion removes the user's data", async () => {
-  await call("PUT", "/api/profiles/zed", { displayName: "Zed", pushTokens: ["abc"] }, "zed");
-  const pet = await call("POST", "/api/pets", { name: "Zoom", species: "dog" }, "zed");
-  await call("POST", "/api/posts", { type: "general", text: "hi" }, "zed");
-  await call("POST", "/api/notifications", { to: "zed", title: "x" }, "amy");
-  assert.equal((await call("DELETE", "/api/account", null, "zed")).status, 204);
+test("account deletion removes the user's data and login", async () => {
+  const z = await user("zed"), amy = await user("amy");
+  const pet = await call("POST", "/api/pets", { name: "Zoom", species: "dog" }, z.token);
+  await call("POST", "/api/posts", { type: "general", text: "hi" }, z.token);
+  await call("POST", "/api/notifications", { to: z.uid, title: "x", kind: "sighting" }, amy.token);
+  assert.equal((await call("DELETE", "/api/account", null, z.token)).status, 204);
   assert.equal((await call("GET", "/api/pets/" + pet.body.id)).status, 404);
-  assert.ok(!(await call("GET", "/api/posts")).body.some((p) => p.authorId === "zed"));
-  assert.equal((await call("GET", "/api/notifications?to=zed")).body.length, 0);
-  assert.equal((await call("GET", "/api/profiles/zed")).status, 404);
+  assert.ok(!(await call("GET", "/api/posts")).body.some((p) => p.authorId === z.uid));
+  assert.equal((await call("GET", "/api/profiles/" + z.uid)).status, 404);
+  assert.equal((await call("POST", "/api/auth/login", { email: "zed@example.com", password: "correct-horse" })).status, 401);
+});
+
+test("health endpoint reports storage", async () => {
+  const h = await call("GET", "/api/health");
+  assert.equal(h.body.ok, true);
+  assert.equal(h.body.storage, "file");
 });

@@ -44,7 +44,8 @@ scripts/           sample data, Playwright end-to-end tests
 
 ```bash
 node server/server.js        # http://localhost:8080
-node scripts/seed.js         # optional sample neighbourhood (illustrated pets)
+# an empty database loads a San Carlos sample neighbourhood automatically
+# demo login: maya.demo@example.com / trackmypet-demo   (SEED_DEMO=0 to skip)
 npm test                     # API tests
 ```
 
@@ -65,7 +66,8 @@ The Live Tag lands at ≈ $48 (nRF9151 LTE-M + GPS, 10-year SIM included); runni
 
 ## Known limits of this version
 - The hosted Claude preview delivers alerts in-app; real SMS/e-mail need the Node server with Twilio/SendGrid keys.
-- The Node server's identity is a browser-stored id — add a real auth provider before a public launch (DEPLOY.md §4).
+- Accounts use e-mail + password; e-mail verification and password reset are still to do (DEPLOY.md §5).
+- Set `DATABASE_URL` (free Neon Postgres works) or data is lost when the server restarts.
 - Payments are a demo toggle until `STRIPE_PAYMENT_LINK` + webhook secret are set.
 - Tag hardware is a design + simulator; the firmware outline is in TAG_PLAN.md.
 

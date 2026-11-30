@@ -18,17 +18,29 @@ node --test server/                   # API tests
 python3 scripts/e2e.py http://localhost:8080 /tmp/shots   # optional browser smoke test (Playwright)
 ```
 
-## 2. Easiest: Render (no command line)
+## 2. Easiest: Render + Neon (no command line, $0 to start)
 
-The repo includes `render.yaml`, so Render reads every setting from it.
+**Why a database:** Render's free web instance has no permanent disk, so anything saved to a file disappears whenever it sleeps or restarts. TrackMyPet keeps its data in Postgres when `DATABASE_URL` is set. Neon's free Postgres doesn't expire.
 
-1. Sign up at <https://render.com> with your GitHub account.
-2. **New → Blueprint** → connect GitHub → pick **adt8384/trackmypet** → Render shows one service, `trackmypet` (Starter $7/mo + 1 GB disk ≈ $0.25/mo).
-3. Fill in the blank values: `SUPPORT_EMAIL`, and `ANTHROPIC_API_KEY` for photo matching. You can leave the `APNS_*` push keys empty until you have them.
-4. **Apply.** After 2–3 minutes the service shows **Live** at `https://trackmypet-XXXX.onrender.com`. Open it, then `/privacy.html`.
-5. Optional: `node scripts/seed.js /var/data/db.json` from the service's **Shell** tab loads the sample neighbourhood.
+**A. Create the database (Neon, free)**
+1. Sign up at <https://neon.com> (GitHub login works) → **Create project** → name `trackmypet`, region **AWS US West (Oregon)** (same region as Render).
+2. On the project dashboard click **Connect** and copy the connection string. It looks like `postgresql://neondb_owner:…@ep-…us-west-2.aws.neon.tech/neondb?sslmode=require`.
 
-Every push to `main` redeploys automatically. The free instance type also works for a quick look, but it sleeps when idle and can't keep a disk, so **all data is lost on each restart** — use Starter for anything real.
+**B. Connect it on Render**
+1. Render dashboard → your **trackmypet** service → **Environment** → **Add environment variable**: `DATABASE_URL` = the Neon string → **Save, rebuild and deploy**.
+   (New setup instead? **New → Blueprint** → pick this repo; `render.yaml` asks for `DATABASE_URL`, `SUPPORT_EMAIL` and `ANTHROPIC_API_KEY`.)
+2. When it shows **Live**, open `https://trackmypet.onrender.com/api/health` and check it says `"storage":"postgres"`.
+3. The first start on an empty database loads the illustrated **San Carlos sample neighbourhood** and a demo login (`maya.demo@example.com` / `trackmypet-demo`). Set `SEED_DEMO=0` before launch to skip it, and change `DEMO_PASSWORD`, or delete the demo posts once real users arrive.
+
+**Free vs paid:** the free web instance sleeps after 15 minutes without visitors, and the next visit takes about a minute to wake it. For a real launch switch the service to **Starter ($7/mo)**: Settings → Instance type.
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Postgres connection string (Neon, Render Postgres, Supabase…) |
+| `SUPPORT_EMAIL` | shown on privacy & support pages |
+| `ANTHROPIC_API_KEY` | photo matching |
+| `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | iPhone push alerts |
+| `SEED_DEMO=0`, `DEMO_PASSWORD` | control the sample data |
 
 ## 3. Other hosts
 
@@ -75,8 +87,8 @@ Point `server.url` in `capacitor.config.json` at your deployed `PUBLIC_URL`, and
 
 ## 5. Before a public launch
 
-- **Accounts:** the reference server identifies users by an id stored in the browser (`X-User-Id`). Put a real auth provider in front (Clerk, Auth0, Supabase Auth, Firebase Auth) and derive the user id from the verified session.
-- **Database:** move from the JSON file to Postgres (+ PostGIS for "within 2 miles" alerts) once you pass a few thousand pets.
+- **Accounts:** e-mail + password accounts are built in (scrypt-hashed passwords, 90-day session tokens). Before launch add e-mail verification and "forgot password" (needs `SENDGRID_API_KEY`), and consider Sign in with Apple / Google.
+- **Database:** data is kept in memory and written through to Postgres, which is fine up to a few thousand active users on one server. Beyond that, query Postgres directly (and add PostGIS for "within 2 miles" alerts).
 - **Photos:** store originals in object storage (S3/R2) and keep only thumbnails in rows.
 - **Matching at scale:** pre-filter candidates with image embeddings (e.g. a pet re-identification model or CLIP vectors in pgvector), then run the Claude vision comparison on the top 8 — the same two-stage flow `runFoundMatch()` uses today.
 - **Abuse:** rate-limit posting and notifications; let users report posts; never show microchip numbers publicly (already hidden by the API).

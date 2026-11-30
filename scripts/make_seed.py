@@ -56,12 +56,16 @@ def to_data_url(svg, q=78):
 
 now = int(time.time() * 1000)
 H = 3600 * 1000
-HOOD, ZIP = "Maple Heights", "98103"
+SC, SCZ = "San Carlos", "94070"
+RC, RCZ = "Redwood City", "94063"
+BE, BEZ = "Belmont", "94002"
 owners = {
-    "demo-maya": dict(displayName="Maya R.", neighborhood=HOOD, zip=ZIP, plan="premium"),
-    "demo-jon": dict(displayName="Jon P.", neighborhood=HOOD, zip=ZIP, plan="free"),
-    "demo-priya": dict(displayName="Priya S.", neighborhood="Cedar Park", zip="98115", plan="free"),
-    "demo-leo": dict(displayName="Leo M.", neighborhood=HOOD, zip=ZIP, plan="free"),
+    "demo-maya": dict(displayName="Maya R.", neighborhood=SC, zip=SCZ, plan="premium"),
+    "demo-jon": dict(displayName="Jon P.", neighborhood=SC, zip=SCZ, plan="free"),
+    "demo-priya": dict(displayName="Priya S.", neighborhood=BE, zip=BEZ, plan="free"),
+    "demo-leo": dict(displayName="Leo M.", neighborhood=SC, zip=SCZ, plan="free"),
+    "demo-ana": dict(displayName="Ana G.", neighborhood=RC, zip=RCZ, plan="premium"),
+    "demo-sam": dict(displayName="Sam K.", neighborhood=SC, zip=SCZ, plan="free"),
 }
 pets = {
     "biscuit": dict(ownerId="demo-maya", name="Biscuit", species="dog", breed="Golden retriever", color="golden, cream muzzle", sex="male (neutered)", age="4 years", size="large", markings="Red collar with brass tag. Friendly but nervous around bikes.",
@@ -74,35 +78,55 @@ pets = {
         photo=cat(("#dfe8f7", "#b8c8e8"), "#e08a3c", "#f2b8a0", stripes="#b55f1d", eye="#d9b13b", collar="#f2c200"), status="home"),
     "pepper": dict(ownerId="demo-maya", name="Pepper", species="dog", breed="Border collie", color="black and white", sex="female (spayed)", age="5 years", size="medium", markings="Black patch over right eye, black ears, brown speckles on chest.",
         photo=dog(("#fbe4e4", "#efbcbc"), "#f4f1ec", "#1d1d1d", eye_patch="#1d1d1d", collar="#16a34a", spots=True), status="home"),
+    "ziggy": dict(ownerId="demo-ana", name="Ziggy", species="cat", breed="Russian blue mix", color="solid grey", sex="male (neutered)", age="7 years", size="medium", markings="Silver-grey all over, bright green eyes, purple collar with bell.",
+        photo=cat(("#efe6fb", "#d4c4f2"), "#8a909b", "#b9a3b5", eye="#5fbf3f", collar="#8b5cf6"), status="lost"),
+    "coco": dict(ownerId="demo-sam", name="Coco", species="dog", breed="Chocolate labradoodle", color="chocolate brown", sex="female (spayed)", age="3 years", size="large", markings="Curly brown coat, pink collar, very friendly.",
+        photo=dog(("#fff1d6", "#f7d9a4"), "#6b3f22", "#4a2a15", collar="#ec4899"), status="home"),
+    "bella": dict(ownerId="demo-ana", name="Bella", species="dog", breed="Siberian husky", color="grey and white", sex="female", age="2 years", size="large", markings="Grey ears, white face and chest, orange collar. Escape artist — jumps fences.",
+        photo=dog(("#dcecf7", "#a9cbe6"), "#e9ecef", "#6b7280", eye_patch=None, collar="#f97316", chest="#ffffff"), status="home"),
+    "pumpkin": dict(ownerId="demo-jon", name="Pumpkin", species="cat", breed="Calico", color="white, orange and black patches", sex="female (spayed)", age="5 years", size="small", markings="Orange stripes across the forehead, orange patch on her side, green collar.",
+        photo=cat(("#e6f4ea", "#bfe3c9"), "#f3efe8", "#f2b8a0", chest="#ffffff", stripes="#d97a2b", collar="#22c55e"), status="home"),
 }
 found_luna = cat(("#cfd8dc", "#90a4ae"), "#1e1e22", "#4a3b40", chest="#f5f5f2", tilt=-7)  # same cat, different place/pose
+found_dog = dog(("#fde7d4", "#f8c9a0"), "#f6f1e7", "#d9c7ae", collar="#9ca3af", tilt=5)       # unknown small white dog
 
 out = {"profiles": {}, "pets": {}, "posts": {}, "tags": {}, "notifications": {}}
 for uid, p in owners.items():
     out["profiles"][uid] = dict(p, email="", phone="", createdAt=now - 40 * 24 * H, alertsSeenAt=now - 40 * 24 * H, sample=True)
-for pid, p in pets.items():
+for i, (pid, p) in enumerate(pets.items()):
     o = owners[p["ownerId"]]
-    lost = p["status"] == "lost"
     out["pets"][pid] = dict(ownerId=p["ownerId"], name=p["name"], species=p["species"], breed=p["breed"], color=p["color"], sex=p["sex"], age=p["age"], size=p["size"], markings=p["markings"],
         neighborhood=o["neighborhood"], zip=o["zip"], photos=[to_data_url(p["photo"])], status=p["status"], tagId="",
-        contact=dict(name=o["displayName"], phone="(206) 555-01" + str(10 + len(out["pets"])), email=pid + "@example.com", showPhone=True, showEmail=True),
-        lostInfo=None, traits=None, createdAt=now - 30 * 24 * H, updatedAt=now - 2 * H, sample=True)
+        contact=dict(name=o["displayName"], phone="(650) 555-01" + str(10 + i), email=pid + "@example.com", showPhone=True, showEmail=True),
+        lostInfo=None, traits=None, createdAt=now - (30 - i) * 24 * H, updatedAt=now - 2 * H, sample=True)
 
 def post(pid, **kw):
     base = dict(comments=[], status="open", sample=True)
     base.update(kw); out["posts"][pid] = base
+def contact(pid):
+    c = out["pets"][pid]["contact"]; return dict(phone=c["phone"], email=c["email"])
+def lost(pid, where, when, reward, notes, hours, post_id):
+    out["pets"][pid]["lostInfo"] = dict(lastSeen=where, lastSeenAt=when, reward=reward, notes=notes, since=now - hours * H, postId=post_id)
 
-lp = out["pets"]["luna"]
-out["pets"]["luna"]["lostInfo"] = dict(lastSeen="Alley behind Linden Ave N & 42nd St", lastSeenAt="Sat evening", reward="$150", notes="Indoor cat, slipped out a window.", since=now - 26 * H, postId="p-luna")
-post("p-luna", type="lost", authorId="demo-jon", authorName="Jon P.", petId="luna", petName="Luna", species="cat", text="Luna slipped out a window Saturday evening. She's an indoor cat and very shy — please check garages and under decks, and call rather than chase her.", where="Alley behind Linden Ave N & 42nd St", when="Sat evening", reward="$150", neighborhood=HOOD, zip=ZIP, contact=dict(phone=lp["contact"]["phone"], email=lp["contact"]["email"]), createdAt=now - 26 * H,
-     comments=[dict(by="demo-leo", name="Leo M.", kind="sighting", text="Sun 6:15 am — a black cat with a white chest ran under the porch at 4310 Linden.", where="4310 Linden Ave N", at=now - 9 * H)])
-rp = out["pets"]["rocky"]
-out["pets"]["rocky"]["lostInfo"] = dict(lastSeen="Ravenna Park, east trailhead", lastSeenAt="Today 7:30 am", reward="", notes="Slipped his leash chasing a squirrel.", since=now - 5 * H, postId="p-rocky")
-post("p-rocky", type="lost", authorId="demo-priya", authorName="Priya S.", petId="rocky", petName="Rocky", species="dog", text="Rocky slipped his leash chasing a squirrel. He's friendly and food-motivated — he'll come to anyone with a treat.", where="Ravenna Park, east trailhead", when="Today 7:30 am", neighborhood="Cedar Park", zip="98115", contact=dict(phone=rp["contact"]["phone"], email=rp["contact"]["email"]), createdAt=now - 5 * H)
-post("p-found1", type="found", authorId="demo-leo", authorName="Leo M.", species="cat", description="Black cat, white chest, no collar", text="Pet is seen only. Hiding under the porch, wouldn't come out.", where="4310 Linden Ave N", when="Sun 6:15 am", neighborhood=HOOD, zip=ZIP, photo=to_data_url(found_luna), contact=dict(phone="(206) 555-0177", email="leo@example.com"), createdAt=now - 8 * H)
-post("p-general", type="general", authorId="demo-maya", authorName="Maya R.", text="Reminder: the Maple Heights pet microchip clinic is this Saturday 10–2 at the community centre. Free QR collar tags for the first 50 pets!", neighborhood=HOOD, zip=ZIP, createdAt=now - 30 * H)
-post("p-reunited", type="lost", authorId="demo-leo", authorName="Leo M.", petId="mochi", petName="Mochi", species="cat", text="Mochi got out during a delivery.", where="N 45th St & Midvale", when="Last week", neighborhood=HOOD, zip=ZIP, status="reunited", resolvedAt=now - 70 * H, createdAt=now - 96 * H,
+lost("luna", "Alley behind Laurel St & Arroyo Ave", "Sat evening", "$150", "Indoor cat, slipped out a window.", 26, "p-luna")
+post("p-luna", type="lost", authorId="demo-jon", authorName="Jon P.", petId="luna", petName="Luna", species="cat", text="Luna slipped out a window Saturday evening. She's an indoor cat and very shy — please check garages and under decks, and call rather than chase her.", where="Alley behind Laurel St & Arroyo Ave", when="Sat evening", reward="$150", neighborhood=SC, zip=SCZ, contact=contact("luna"), createdAt=now - 26 * H,
+     comments=[dict(by="demo-leo", name="Leo M.", kind="sighting", text="Sun 6:15 am — a black cat with a white chest ran under a porch on Cedar St.", where="Cedar St near Arroyo Ave", at=now - 9 * H),
+               dict(by="demo-sam", name="Sam K.", kind="comment", text="Checked our garage on Elm St, no luck yet. Sharing with the Burton Park group.", at=now - 7 * H)])
+lost("rocky", "Twin Pines Park, Belmont", "Today 7:30 am", "", "Slipped his leash chasing a squirrel.", 5, "p-rocky")
+post("p-rocky", type="lost", authorId="demo-priya", authorName="Priya S.", petId="rocky", petName="Rocky", species="dog", text="Rocky slipped his leash chasing a squirrel. He's friendly and food-motivated — he'll come to anyone with a treat.", where="Twin Pines Park, Belmont", when="Today 7:30 am", neighborhood=BE, zip=BEZ, contact=contact("rocky"), createdAt=now - 5 * H,
+     comments=[dict(by="demo-maya", name="Maya R.", kind="sighting", text="Beagle with a blue collar trotting north on Old County Rd about 20 minutes ago.", where="Old County Rd & Ralston Ave", at=now - 3 * H)])
+lost("ziggy", "Hudson St near Brewster Ave, Redwood City", "Thu night", "$200", "Indoor/outdoor cat, hasn't come home for two nights.", 52, "p-ziggy")
+post("p-ziggy", type="lost", authorId="demo-ana", authorName="Ana G.", petId="ziggy", petName="Ziggy", species="cat", text="Ziggy hasn't come home for two nights. He's microchipped and wears a purple collar with a bell. Please check sheds and garages!", where="Hudson St near Brewster Ave", when="Thu night", reward="$200", neighborhood=RC, zip=RCZ, contact=contact("ziggy"), createdAt=now - 52 * H)
+post("p-found1", type="found", authorId="demo-leo", authorName="Leo M.", species="cat", description="Black cat, white chest, no collar", text="Pet is seen only. Hiding under a porch, wouldn't come out.", where="Cedar St near Arroyo Ave", when="Sun 6:15 am", neighborhood=SC, zip=SCZ, photo=to_data_url(found_luna), contact=dict(phone="(650) 555-0177", email="leo@example.com"), createdAt=now - 8 * H)
+post("p-found2", type="found", authorId="demo-sam", authorName="Sam K.", species="dog", description="Small white dog, grey collar, no tag", text="Pet is with me. Very sweet, a little scared. Found wandering on Brittan Ave.", where="Brittan Ave & Alameda de las Pulgas", when="Today 9:10 am", neighborhood=SC, zip=SCZ, photo=to_data_url(found_dog), contact=dict(phone="(650) 555-0188", email="sam@example.com"), createdAt=now - 3 * H)
+post("p-sighting1", type="sighting", authorId="demo-jon", authorName="Jon P.", species="dog", text="Medium brown dog with no collar running loose near the Caltrain station — headed toward Holly St. Didn't let me get close.", where="San Carlos Caltrain station", when="Today 8:05 am", neighborhood=SC, zip=SCZ, createdAt=now - 4 * H)
+post("p-general", type="general", authorId="demo-maya", authorName="Maya R.", text="Reminder: free pet microchip & QR tag clinic this Saturday 10–2 at the San Carlos Library. Bring your pet's vaccination records!", neighborhood=SC, zip=SCZ, createdAt=now - 30 * H,
+     comments=[dict(by="demo-sam", name="Sam K.", kind="comment", text="Thanks! Will bring Coco.", at=now - 28 * H)])
+post("p-coyote", type="general", authorId="demo-sam", authorName="Sam K.", text="Heads up: coyote seen at dusk on the trail at Big Canyon Park two evenings in a row. Keep small pets inside after dark.", neighborhood=SC, zip=SCZ, createdAt=now - 20 * H)
+post("p-reunited", type="lost", authorId="demo-leo", authorName="Leo M.", petId="mochi", petName="Mochi", species="cat", text="Mochi got out during a delivery.", where="Elm St & Holly St", when="Last week", neighborhood=SC, zip=SCZ, status="reunited", resolvedAt=now - 70 * H, createdAt=now - 96 * H,
      comments=[dict(by="demo-maya", name="Maya R.", kind="comment", text="Scanned his collar QR — he's in my yard! Messaged you.", at=now - 72 * H)])
+post("p-reunited2", type="lost", authorId="demo-ana", authorName="Ana G.", petId="bella", petName="Bella", species="dog", text="Bella jumped the back fence during fireworks.", where="Stafford Park, Redwood City", when="2 weeks ago", neighborhood=RC, zip=RCZ, status="reunited", resolvedAt=now - 300 * H, createdAt=now - 310 * H,
+     comments=[dict(by="demo-priya", name="Priya S.", kind="sighting", text="Husky with an orange collar at the Belmont Sports Complex!", where="Belmont Sports Complex", at=now - 306 * H)])
 
 os.makedirs("scripts", exist_ok=True)
 json.dump(out, open("scripts/seed.json", "w"))

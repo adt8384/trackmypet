@@ -5,6 +5,7 @@
  *   node server/server.js            → http://localhost:8080
  *
  * Serves the PWA from ../public and a small JSON REST API:
+ *   POST /api/auth/signup | /api/auth/login | /api/auth/logout     GET /api/auth/me
  *   GET/POST          /api/:collection            (pets, posts, notifications, profiles, tags)
  *   PUT/PATCH/DELETE  /api/:collection/:id
  *   GET  /api/ai/status        POST /api/ai          (Claude vision for photo matching)
@@ -13,7 +14,11 @@
  *   POST /api/stripe/webhook                         (turns Premium on after Stripe Checkout)
  *
  * Environment (all optional — features switch on when set):
- *   PORT, DATA_FILE, PUBLIC_URL
+ *   PORT, PUBLIC_URL
+ *   DATABASE_URL        Postgres connection string (Neon, Render Postgres, Supabase…). Without it data goes to DATA_FILE (JSON).
+ *   DATA_FILE           JSON database file when DATABASE_URL is not set (default data/db.json)
+ *   SEED_DEMO=0         don't load the sample neighbourhood into an empty database
+ *   DEMO_PASSWORD       password of the sample account maya.demo@example.com (default trackmypet-demo)
  *   ANTHROPIC_API_KEY, ANTHROPIC_MODEL (default claude-sonnet-5-5)
  *   SENDGRID_API_KEY, MAIL_FROM
  *   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM
@@ -24,10 +29,8 @@
  *   SUPPORT_EMAIL       shown on the privacy & support pages
  *   CORS_ORIGINS        extra allowed origins (comma-separated); the iOS/Android app origins are always allowed
  *
- * Identity: this reference server trusts the X-User-Id header the PWA sends
- * (an id kept in the browser). Put a real auth provider in front of it
- * (Auth0, Clerk, Supabase Auth, Firebase Auth…) before a public launch —
- * see docs/DEPLOY.md.
+ * Accounts: e-mail + password (scrypt), bearer session tokens (/api/auth/*).
+ * Guests can read everything public and message an owner from a QR scan; everything else needs an account.
  */
 "use strict";
 const http = require("node:http");
@@ -44,18 +47,70 @@ const MAX_BODY = 4 * 1024 * 1024;
 const env = process.env;
 
 /* ----------------------------------------------------------------- storage */
-let db = Object.fromEntries(COLLECTIONS.map((c) => [c, {}]));
-try { db = Object.assign(db, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) { /* new database */ }
-let saveT = null;
+// Everything lives in memory (small-to-medium scale) and is written through to Postgres or a JSON file.
+const PRIVATE = ["accounts", "sessions"];
+const ALL = COLLECTIONS.concat(PRIVATE);
+let db = Object.fromEntries(ALL.map((c) => [c, {}]));
+
+function fileStore() {
+  return {
+    kind: "file",
+    async load() { try { return JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); } catch (e) { return {}; } },
+    async flush() {
+      fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+      const tmp = DATA_FILE + ".tmp";
+      fs.writeFileSync(tmp, JSON.stringify(db));
+      fs.renameSync(tmp, DATA_FILE);
+    },
+  };
+}
+
+function pgStore(url) {
+  const { Pool } = require("pg");
+  const host = (() => { try { return new URL(url).hostname; } catch (e) { return ""; } })();
+  const local = !host.includes(".") || /^(localhost|127\.0\.0\.1)$/.test(host); // Render internal hosts have no dot
+  const pool = new Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: true }, max: 5 });
+  const persisted = new Map(); // "coll\u0000id" -> JSON last written
+  return {
+    kind: "postgres",
+    async load() {
+      await pool.query("CREATE TABLE IF NOT EXISTS docs (coll text NOT NULL, id text NOT NULL, data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (coll, id))");
+      const { rows } = await pool.query("SELECT coll, id, data FROM docs");
+      const out = {};
+      for (const r of rows) { (out[r.coll] = out[r.coll] || {})[r.id] = r.data; persisted.set(r.coll + "\u0000" + r.id, JSON.stringify(r.data)); }
+      return out;
+    },
+    async flush() {
+      const seen = new Set(), ups = [], dels = [];
+      for (const c of ALL) for (const [id, d] of Object.entries(db[c])) {
+        const k = c + "\u0000" + id, j = JSON.stringify(d); seen.add(k);
+        if (persisted.get(k) !== j) ups.push([c, id, j]);
+      }
+      for (const k of persisted.keys()) if (!seen.has(k)) dels.push(k.split("\u0000"));
+      if (!ups.length && !dels.length) return;
+      const cl = await pool.connect();
+      try {
+        await cl.query("BEGIN");
+        for (const [c, id, j] of ups) await cl.query("INSERT INTO docs (coll, id, data, updated_at) VALUES ($1,$2,$3,now()) ON CONFLICT (coll, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()", [c, id, j]);
+        for (const [c, id] of dels) await cl.query("DELETE FROM docs WHERE coll = $1 AND id = $2", [c, id]);
+        await cl.query("COMMIT");
+        for (const [c, id, j] of ups) persisted.set(c + "\u0000" + id, j);
+        for (const [c, id] of dels) persisted.delete(c + "\u0000" + id);
+      } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; }
+      finally { cl.release(); }
+    },
+    close: () => pool.end(),
+  };
+}
+
+const store = env.DATABASE_URL ? pgStore(env.DATABASE_URL) : fileStore();
+let saveT = null, saving = Promise.resolve();
 function save() {
   clearTimeout(saveT);
-  saveT = setTimeout(() => {
-    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-    const tmp = DATA_FILE + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(db));
-    fs.renameSync(tmp, DATA_FILE);
-  }, 150);
+  saveT = setTimeout(() => { saving = saving.then(() => store.flush()).catch((e) => log("save failed", e.message)); }, 120);
 }
+async function flushNow() { clearTimeout(saveT); await saving; await store.flush(); }
+
 const newId = () => Array.from(crypto.randomBytes(9), (b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 function deepMerge(a, b) {
@@ -64,6 +119,61 @@ function deepMerge(a, b) {
   return out;
 }
 const list = (c) => Object.entries(db[c]).map(([id, d]) => Object.assign({ id }, d));
+
+/* ----------------------------------------------------------------- accounts */
+const sha = (x) => crypto.createHash("sha256").update(x).digest("hex");
+function hashPassword(pw, salt = crypto.randomBytes(16).toString("hex")) {
+  return { salt, hash: crypto.scryptSync(String(pw), salt, 64).toString("hex") };
+}
+function checkPassword(acct, pw) {
+  const h = crypto.scryptSync(String(pw), acct.salt, 64);
+  return crypto.timingSafeEqual(h, Buffer.from(acct.hash, "hex"));
+}
+const SESSION_DAYS = 90;
+function newSession(uid) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  db.sessions[sha(token)] = { uid, createdAt: Date.now() };
+  return token;
+}
+function sessionUid(req) {
+  const m = /^Bearer\s+([A-Za-z0-9_-]{20,})$/.exec(String(req.headers.authorization || ""));
+  if (!m) return "";
+  const k = sha(m[1]), s = db.sessions[k];
+  if (!s) return "";
+  if (Date.now() - s.createdAt > SESSION_DAYS * 864e5) { delete db.sessions[k]; save(); return ""; }
+  return s.uid;
+}
+const normEmail = (e) => String(e || "").trim().toLowerCase();
+const emailOk = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length <= 200;
+const accountByUid = (uid) => Object.entries(db.accounts).find(([, a]) => a.uid === uid);
+
+/* simple in-memory rate limits */
+const hits = new Map();
+function limited(key, max, windowMs) {
+  const now = Date.now(), arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  arr.push(now); hits.set(key, arr);
+  return arr.length > max;
+}
+const ipOf = (req) => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+
+/* ----------------------------------------------------------------- sample data */
+const DEMO_EMAIL = "maya.demo@example.com";
+function seedDemo() {
+  let seed;
+  try { seed = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "scripts", "seed.json"), "utf8")); } catch (e) { return log("no seed.json"); }
+  for (const [c, docs] of Object.entries(seed)) if (db[c]) Object.assign(db[c], docs);
+  db.accounts[DEMO_EMAIL] = Object.assign({ uid: "demo-maya", createdAt: Date.now(), demo: true }, hashPassword(env.DEMO_PASSWORD || "trackmypet-demo"));
+  log("loaded sample neighbourhood:", Object.keys(seed.pets || {}).length, "pets,", Object.keys(seed.posts || {}).length, "posts");
+}
+
+async function init() {
+  const data = await store.load();
+  for (const c of ALL) db[c] = Object.assign({}, data[c] || {});
+  if (!Object.keys(db.pets).length && !Object.keys(db.posts).length && env.SEED_DEMO !== "0") { seedDemo(); await store.flush(); }
+  if (store.kind === "file" && (env.RENDER || env.RAILWAY_ENVIRONMENT)) log("WARNING: no DATABASE_URL — data is kept in a file and is lost when this server restarts. Set DATABASE_URL (see docs/DEPLOY.md).");
+  log(`storage: ${store.kind}`, store.kind === "file" ? DATA_FILE : "", "·", Object.keys(db.profiles).length, "profiles,", Object.keys(db.pets).length, "pets");
+}
+const ready = init();
 
 /* ----------------------------------------------------------------- messaging */
 async function sendEmail(to, subject, text) {
@@ -237,9 +347,53 @@ function owns(coll, doc, uid) {
 }
 
 async function api(req, res, parts, url) {
-  const uid = String(req.headers["x-user-id"] || "");
+  const uid = sessionUid(req);
   const [, coll, id, sub] = parts;
 
+  if (coll === "auth") {
+    if (id === "me" && req.method === "GET") {
+      if (!uid) return send(res, 401, { error: "not signed in" });
+      const a = accountByUid(uid);
+      return send(res, 200, { uid, email: a ? a[0] : "" });
+    }
+    if (req.method !== "POST") return send(res, 405, "method");
+    if (id === "logout") {
+      const m = /^Bearer\s+(\S+)$/.exec(String(req.headers.authorization || ""));
+      if (m) { delete db.sessions[sha(m[1])]; save(); }
+      return send(res, 204, "");
+    }
+    if (limited("auth:" + ipOf(req), 20, 10 * 60e3)) return send(res, 429, { error: "Too many attempts — try again in a few minutes." });
+    const b = JSON.parse(await readBody(req) || "{}");
+    const email = normEmail(b.email), pw = String(b.password || "");
+    if (id === "login") {
+      const acct = db.accounts[email];
+      if (!acct || !checkPassword(acct, pw)) return send(res, 401, { error: "Wrong e-mail or password." });
+      const token = newSession(acct.uid); save();
+      return send(res, 200, { token, uid: acct.uid, email });
+    }
+    if (id === "signup") {
+      if (!emailOk(email)) return send(res, 400, { error: "Enter a valid e-mail address." });
+      if (pw.length < 8) return send(res, 400, { error: "Use at least 8 characters for your password." });
+      if (db.accounts[email]) return send(res, 409, { error: "There's already an account with that e-mail — log in instead." });
+      const name = String(b.displayName || "").trim().slice(0, 60);
+      if (!name) return send(res, 400, { error: "Enter your name." });
+      // Keep pets/posts made earlier as a guest on this device, if that id isn't someone's account.
+      let newUid = newId();
+      const claim = String(b.claimId || "");
+      if (/^u_[a-z0-9]{6,}$/.test(claim) && !accountByUid(claim)) newUid = claim;
+      db.accounts[email] = Object.assign({ uid: newUid, createdAt: Date.now() }, hashPassword(pw));
+      const prev = db.profiles[newUid] || {};
+      db.profiles[newUid] = Object.assign({ plan: "free", createdAt: Date.now(), alertsSeenAt: Date.now() }, prev, {
+        displayName: name, email, phone: String(b.phone || prev.phone || "").slice(0, 40),
+        neighborhood: String(b.neighborhood || prev.neighborhood || "").slice(0, 80), zip: String(b.zip || prev.zip || "").slice(0, 12),
+      });
+      const token = newSession(newUid); save();
+      return send(res, 201, { token, uid: newUid, email });
+    }
+    return send(res, 404, "not found");
+  }
+
+  if (coll === "health") return send(res, 200, { ok: true, storage: store.kind, persistent: store.kind === "postgres" || !(env.RENDER || env.RAILWAY_ENVIRONMENT) || /^\/var\/data\//.test(env.DATA_FILE || ""), demoLogin: db.accounts[DEMO_EMAIL] ? DEMO_EMAIL : "", profiles: Object.keys(db.profiles).length, pets: Object.keys(db.pets).length, posts: Object.keys(db.posts).length });
   if (coll === "ai") {
     if (id === "status" && req.method === "GET") return send(res, 200, { enabled: !!env.ANTHROPIC_API_KEY });
     if (req.method !== "POST") return send(res, 405, "method");
@@ -265,21 +419,32 @@ async function api(req, res, parts, url) {
     return send(res, 200, { received: true });
   }
   if (coll === "account" && req.method === "DELETE") {
-    if (!uid) return send(res, 401, "X-User-Id required");
+    if (!uid) return send(res, 401, "sign in required");
     for (const c of COLLECTIONS) for (const [id, d] of Object.entries(db[c])) {
       if ((c === "profiles" && id === uid) || d.ownerId === uid || d.authorId === uid || (c === "notifications" && (d.to === uid || d.from === uid))) delete db[c][id];
     }
+    for (const [k, a] of Object.entries(db.accounts)) if (a.uid === uid) delete db.accounts[k];
+    for (const [k, x] of Object.entries(db.sessions)) if (x.uid === uid) delete db.sessions[k];
     save(); log("account deleted", uid);
     return send(res, 204, "");
   }
   if (!COLLECTIONS.includes(coll)) return send(res, 404, "not found");
-  if (req.method !== "GET" && !uid) return send(res, 401, "X-User-Id required");
+  // Guests may only message an owner (QR tag scan / "I found your pet"); everything else needs an account.
+  if (req.method !== "GET" && !uid) {
+    if (!(coll === "notifications" && !id && req.method === "POST")) return send(res, 401, { error: "Please log in." });
+    if (limited("guest:" + ipOf(req), 15, 60 * 60e3)) return send(res, 429, { error: "Too many messages — try again later." });
+    const doc = JSON.parse(await readBody(req) || "{}");
+    if (!isObj(doc) || !db.profiles[doc.to] || !["qr", "found", "sighting"].includes(doc.kind)) return send(res, 400, "invalid message");
+    const clean = { to: doc.to, kind: doc.kind, title: String(doc.title || "").slice(0, 160), body: String(doc.body || "").slice(0, 1000), petId: String(doc.petId || ""), postId: String(doc.postId || ""),
+      fromName: String(doc.fromName || "Finder").slice(0, 60), fromPhone: String(doc.fromPhone || "").slice(0, 40), fromEmail: String(doc.fromEmail || "").slice(0, 120), from: "guest" };
+    return send(res, 201, { id: addNotification(clean) });
+  }
 
   if (!id) {
     if (req.method === "GET") {
       let rows = list(coll);
-      if (coll === "notifications") rows = rows.filter((n) => n.to === url.searchParams.get("to"));
-      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined }));
+      if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
+      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
       if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : Object.assign({}, p, { microchip: undefined })));
       if (coll === "posts") rows = rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 300);
       return send(res, 200, rows);
@@ -299,7 +464,12 @@ async function api(req, res, parts, url) {
   }
 
   const cur = db[coll][id];
-  if (req.method === "GET") return cur ? send(res, 200, Object.assign({ id }, cur)) : send(res, 404, "not found");
+  if (req.method === "GET") {
+    if (!cur) return send(res, 404, "not found");
+    if (coll === "notifications" && cur.to !== uid) return send(res, 404, "not found");
+    if (coll === "profiles" && id !== uid) return send(res, 200, { id, displayName: cur.displayName, neighborhood: cur.neighborhood, zip: cur.zip, plan: cur.plan });
+    return send(res, 200, Object.assign({ id }, cur));
+  }
   if (req.method === "DELETE") {
     if (coll === "profiles" ? id !== uid : !owns(coll, cur, uid)) return send(res, 403, "forbidden");
     delete db[coll][id]; save(); return send(res, 204, "");
@@ -344,12 +514,13 @@ function serveStatic(req, res, pathname) {
 
 const APP_ORIGINS = ["capacitor://localhost", "ionic://localhost", "http://localhost", "https://localhost"].concat((env.CORS_ORIGINS || "").split(",").map((x) => x.trim()).filter(Boolean));
 const server = http.createServer(async (req, res) => {
+  await ready;
   const url = new URL(req.url, "http://x");
   const origin = req.headers.origin;
   if (origin && APP_ORIGINS.includes(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-User-Id");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     res.setHeader("Access-Control-Max-Age", "600");
   }
@@ -372,5 +543,10 @@ const server = http.createServer(async (req, res) => {
     log("error", e); send(res, e.status || 500, e.status ? e.message : "server error");
   }
 });
-if (require.main === module) server.listen(PORT, () => log(`TrackMyPet on http://localhost:${PORT}`));
-module.exports = { server, db, tagPing };
+if (require.main === module) {
+  ready.then(() => server.listen(PORT, () => log(`TrackMyPet on http://localhost:${PORT}`)))
+    .catch((e) => { log("startup failed:", e.message); process.exit(1); });
+  const stop = () => flushNow().catch(() => {}).finally(() => process.exit(0));
+  process.on("SIGTERM", stop); process.on("SIGINT", stop);
+}
+module.exports = { server, ready, flushNow, get db() { return db; }, tagPing };

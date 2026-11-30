@@ -16,9 +16,17 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
     page.on("console", lambda m: m.type == "error" and errors.append("console: " + m.text))
     page.goto(BASE + "/#feed"); page.wait_for_timeout(1500)
-    # onboarding
-    page.fill("#p1", "Sam Tester"); page.fill("#p2", "Maple Heights"); page.fill("#p3", "98103"); page.fill("#p4", "(206) 555-0199"); page.fill("#p5", "sam@example.com")
-    page.click("#prf button.btn.primary"); page.wait_for_timeout(1500)
+    shot(page, "00-guest-feed")
+    assert page.locator("#navLogin").is_visible() and not page.locator("#navLogout").is_visible(), "guest menu"
+    # guest tries to post -> sign-up sheet
+    page.click("#postBtn"); page.wait_for_timeout(300)
+    assert page.locator("#authf").count() == 1, "auth prompt for guest"
+    page.click("[data-m=signup]")
+    email = "sam%d@example.com" % int(time.time())
+    page.fill("#au3", "Sam Tester"); page.fill("#au1", email); page.fill("#au2", "password123"); page.fill("#au4", "San Carlos"); page.fill("#au5", "94070"); page.fill("#au6", "(650) 555-0199")
+    page.click("#authGo"); page.wait_for_timeout(2500)
+    assert page.locator("#navLogout").is_visible(), "signed in menu"
+    page.goto(BASE + "/#feed"); page.wait_for_timeout(1200)
     shot(page, "01-feed")
     assert page.locator("article.post").count() >= 3, "feed posts"
     # add a pet
@@ -62,18 +70,32 @@ with sync_playwright() as p:
     page.goto(BASE + "/#alerts"); page.wait_for_timeout(1200); shot(page, "07-alerts")
     assert page.locator("text=left the safe zone").count() >= 1, "zone alert"
     # QR scan page as a different user
-    tag_id = page.evaluate("fetch('/api/tags').then(r=>r.json()).then(t=>t.find(x=>x.ownerId===localStorage.getItem('tmp_uid')).id)")
+    tag_id = page.evaluate("fetch('/api/auth/me',{headers:{Authorization:'Bearer '+localStorage.getItem('tmp_token')}}).then(r=>r.json()).then(me=>fetch('/api/tags').then(r=>r.json()).then(t=>t.find(x=>x.ownerId===me.uid).id))")
     ctx2 = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     m = ctx2.new_page()
     m.on("pageerror", lambda e: errors.append("mobile pageerror: " + str(e)))
     m.goto(BASE + "/t/" + tag_id); m.wait_for_timeout(1800)
-    if not m.locator("#modal").is_hidden(): m.click("#modalClose")
-    m.wait_for_timeout(300); shot(m, "08-scan-mobile")
-    m.fill("#s1", "Corner of 45th & Meridian"); m.click("#sm button"); m.wait_for_timeout(1200)
+    shot(m, "08-scan-mobile")
+    m.fill("#s1", "Laurel St & Olive St"); m.click("#sm button"); m.wait_for_timeout(1200)
+    assert m.locator("text=Sent.").count() == 1, "guest message sent"
     m.goto(BASE + "/#feed"); m.wait_for_timeout(1500); shot(m, "09-feed-mobile")
-    # owner sees scan alert
+    # owner sees scan alert + the guest's message
     page.reload(); page.wait_for_timeout(1500); page.goto(BASE + "/#alerts"); page.wait_for_timeout(1500)
     assert page.locator("text=tag was just scanned").count() >= 1, "scan alert"
+    assert page.locator("text=Laurel St & Olive St").count() >= 1, "guest message delivered"
+    # log out, log back in
+    page.goto(BASE + "/#logout"); page.wait_for_timeout(300); page.click("#cYes"); page.wait_for_timeout(2000)
+    assert page.locator("#navLogin").is_visible(), "logged out"
+    page.goto(BASE + "/#login"); page.wait_for_timeout(500)
+    page.fill("#au1", email); page.fill("#au2", "password123"); page.click("#authGo"); page.wait_for_timeout(2500)
+    page.goto(BASE + "/#pets"); page.wait_for_timeout(1200)
+    assert page.locator("text=Hazel").count() >= 1, "data back after login"
+    # demo login works
+    ctx4 = b.new_context(viewport={"width": 1280, "height": 900}); d4 = ctx4.new_page()
+    d4.goto(BASE + "/#login"); d4.wait_for_timeout(1200); shot(d4, "11-login")
+    d4.fill("#au1", "maya.demo@example.com"); d4.fill("#au2", "trackmypet-demo"); d4.click("#authGo"); d4.wait_for_timeout(2500)
+    d4.goto(BASE + "/#pets"); d4.wait_for_timeout(1200)
+    assert d4.locator("text=Biscuit").count() >= 1, "demo account pets"
     # dark mode
     ctx3 = b.new_context(viewport={"width": 1280, "height": 900}, color_scheme="dark")
     dpage = ctx3.new_page(); dpage.goto(BASE + "/#feed"); dpage.wait_for_timeout(1500)
