@@ -1,0 +1,35 @@
+# Render Blueprint — Render dashboard → New → Blueprint → pick this repo.
+# One always-on web service ($7/mo Starter) with a 1 GB persistent disk for the database file.
+services:
+  - type: web
+    name: trackmypet
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: echo "No build step needed"
+    startCommand: node server/server.js
+    healthCheckPath: /config.js
+    autoDeploy: true
+    disk:
+      name: trackmypet-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_FILE
+        value: /var/data/db.json
+      - key: TAG_SECRET
+        generateValue: true
+      - key: SUPPORT_EMAIL
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: APNS_KEY
+        sync: false
+      - key: APNS_KEY_ID
+        sync: false
+      - key: APNS_TEAM_ID
+        sync: false
+      - key: APNS_BUNDLE_ID
+        value: app.trackmypet

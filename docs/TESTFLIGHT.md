@@ -21,8 +21,7 @@
 ## What only you can do (about 1 hour, plus Apple's approval wait)
 
 ### 1. Deploy the server on a public HTTPS address
-The app loads its data from your server. Follow `docs/DEPLOY.md` (Fly.io, Render or Railway). At minimum set:
-`PUBLIC_URL`, `SUPPORT_EMAIL`, `ANTHROPIC_API_KEY`, `TAG_SECRET`. Check that `https://YOUR-SERVER/privacy.html` opens.
+The app loads its data from your server. Easiest: Render → New → Blueprint → this repo (see `docs/DEPLOY.md` §2). The address and `TAG_SECRET` are set automatically; add `SUPPORT_EMAIL` and `ANTHROPIC_API_KEY`. Check that `https://YOUR-SERVER/privacy.html` opens.
 
 ### 2. Apple Developer Program
 Enroll at <https://developer.apple.com/programs/enroll/> ($99/year). Note your **Team ID** (Membership details page).

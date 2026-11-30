@@ -119,7 +119,8 @@ function pushAll(profile, title, body, hash) {
 }
 
 function log(...a) { console.log(new Date().toISOString(), ...a); }
-const publicUrl = () => env.PUBLIC_URL || `http://localhost:${PORT}`;
+// Render and Railway tell the app its public address, so PUBLIC_URL is optional there.
+const publicUrl = () => (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : "") || `http://localhost:${PORT}`).replace(/\/$/, "");
 
 /** Deliver a notification document by SMS and e-mail to the recipient's profile. */
 function deliver(n) {
@@ -328,7 +329,7 @@ async function api(req, res, parts, url) {
 
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
-    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || "", stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
+    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
   }
   let file = path.normalize(path.join(ROOT, decodeURIComponent(pathname === "/" ? "/index.html" : pathname)));
   if (!file.startsWith(ROOT)) return send(res, 403, "forbidden");

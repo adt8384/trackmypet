@@ -18,7 +18,19 @@ node --test server/                   # API tests
 python3 scripts/e2e.py http://localhost:8080 /tmp/shots   # optional browser smoke test (Playwright)
 ```
 
-## 2. Deploy (any Node host)
+## 2. Easiest: Render (no command line)
+
+The repo includes `render.yaml`, so Render reads every setting from it.
+
+1. Sign up at <https://render.com> with your GitHub account.
+2. **New → Blueprint** → connect GitHub → pick **adt8384/trackmypet** → Render shows one service, `trackmypet` (Starter $7/mo + 1 GB disk ≈ $0.25/mo).
+3. Fill in the blank values: `SUPPORT_EMAIL`, and `ANTHROPIC_API_KEY` for photo matching. You can leave the `APNS_*` push keys empty until you have them.
+4. **Apply.** After 2–3 minutes the service shows **Live** at `https://trackmypet-XXXX.onrender.com`. Open it, then `/privacy.html`.
+5. Optional: `node scripts/seed.js /var/data/db.json` from the service's **Shell** tab loads the sample neighbourhood.
+
+Every push to `main` redeploys automatically. The free instance type also works for a quick look, but it sleeps when idle and can't keep a disk, so **all data is lost on each restart** — use Starter for anything real.
+
+## 3. Other hosts
 
 Render, Railway, Fly.io, a $5 VPS, or a container all work — it's one process with no dependencies.
 
@@ -43,7 +55,7 @@ Mount the volume at `/app/data` (or set `DATA_FILE`). The `Dockerfile` in the re
 | `TAG_SECRET` | HMAC key that verifies Live Tag pings |
 | `STRIPE_PAYMENT_LINK`, `STRIPE_WEBHOOK_SECRET` | Premium checkout; the webhook (`/api/stripe/webhook`, event `checkout.session.completed`) switches the plan on |
 
-## 3. iPhone & Android apps
+## 4. iPhone & Android apps
 
 The site is a **Progressive Web App** (manifest, icons, offline shell via `sw.js`):
 - **iPhone:** Safari → Share → *Add to Home Screen*.
@@ -61,7 +73,7 @@ npx cap open android    # build in Android Studio
 
 Point `server.url` in `capacitor.config.json` at your deployed `PUBLIC_URL`, and add `@capacitor/push-notifications` (APNs / FCM) to deliver alerts as native push in addition to SMS/e-mail.
 
-## 4. Before a public launch
+## 5. Before a public launch
 
 - **Accounts:** the reference server identifies users by an id stored in the browser (`X-User-Id`). Put a real auth provider in front (Clerk, Auth0, Supabase Auth, Firebase Auth) and derive the user id from the verified session.
 - **Database:** move from the JSON file to Postgres (+ PostGIS for "within 2 miles" alerts) once you pass a few thousand pets.
