@@ -41,8 +41,7 @@ def text_path(txt, font_file, size, x=0, y=0, tracking=0):
     return pen.getCommands(), cx - tracking
 
 # ------------------------------------------------------------------ the mark
-# White collar tag with an outlined paw whose main pad is a location pin, and a blue dot in the pin.
-# TMP_LOGO_INK=blue switches the outlines from black to blue.
+# Blue collar tag with a white outlined paw whose main pad is a location pin; wordmark in the same blue.
 # Not tied to any one animal; the hole in the pad is the pin's dot.
 DISC = "M100 12a88 88 0 1 1 0 176a88 88 0 1 1 0-176z M100 22a9 9 0 1 0 0 18a9 9 0 1 0 0-18z"
 PAD = ("M100 84c-21 0-37 15.5-37 35.5C63 146 100 178 100 178s37-32 37-58.5C137 99.5 121 84 100 84z"
@@ -68,16 +67,15 @@ def tag_line(ink, bg="#fff"):
 def mark(color=True, size=None, ink=None):
     w = f' width="{size}" height="{size}"' if size else ""
     if color:
-        ink = ink or (BLUE if INK_STYLE == "blue" else BLACK)
-        body = tag_line(ink) + paw_line(ink, BLUE)
+        # blue collar tag (ring hole cut out) with a white outlined paw-pin
+        body = f'<path d="{DISC}" fill="{BLUE}" fill-rule="evenodd"/>' + paw_line("#fff", "#fff", "none")
     else:  # one colour for engraving
         body = tag_line("#000", "none") + paw_line("#000", "#000", "none")
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"{w}>{body}</svg>'
 
 def app_icon():
-    ink = BLUE if INK_STYLE == "blue" else BLACK
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#fff"/>'
-            f'<g transform="translate(100 104) scale(1.18) translate(-100 -118)">{paw_line(ink, BLUE, sw=9)}</g></svg>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="{BLUE}"/>'
+            f'<g transform="translate(100 104) scale(1.18) translate(-100 -118)">{paw_line("#fff", "#fff", "none", 9)}</g></svg>')
 
 def horizontal(dark=False):
     F = "fredoka-latin-700-normal.woff"
@@ -85,7 +83,7 @@ def horizontal(dark=False):
     W = int(224 + w + 14)
     inner = mark().split(">", 1)[1].rsplit("</svg>", 1)[0]
     if dark:  # for dark backgrounds: white outlines on transparent, blue dot, light-blue type
-        inner = tag_line("#fff", "none") + paw_line("#fff", BLUE_LT, "none")
+        pass  # the blue tag reads on dark backgrounds too
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 200" width="{W}" height="200">'
             f'<g>{inner}</g><path d="{d}" fill="{BLUE_LT if dark else BLUE}"/></svg>')
 
@@ -95,15 +93,15 @@ def live_tag_face(preview=False):
     F = "fredoka-latin-700-normal.woff"
     d1, w1 = text_path("TrackMyPet", F, 4.4, 0, 0)
     d2, w2 = text_path("LIVE", F, 3.0, 0, 0, tracking=0.5)
-    bg = f'<rect x="0" y="0" width="44" height="32" rx="7" fill="{BLACK}"/>' if preview else \
+    bg = f'<rect x="0" y="0" width="44" height="32" rx="7" fill="{BLUE}"/>' if preview else \
          '<rect x="0.05" y="0.05" width="43.9" height="31.9" rx="7" fill="none" stroke="#ff0000" stroke-width="0.05"/>'
     ink = "#fff" if preview else "#000"
     waves = (f'<path d="M30.8 4.6a4.6 4.6 0 0 1 3.1 3.1M31.4 1.6a7.8 7.8 0 0 1 5.3 5.3" fill="none" stroke="{ink}" stroke-width="1" stroke-linecap="round"/>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 32" width="44mm" height="32mm">{bg}'
-            f'<g transform="translate(10.5 -2.4) scale(0.115)">{paw_line(ink, BLUE if preview else ink, "none", 9)}</g>{waves}'
+            f'<g transform="translate(10.5 -2.4) scale(0.115)">{paw_line(ink, ink, "none", 9)}</g>{waves}'
             f'<path transform="translate({22 - w1 / 2:.3f} 23.6)" d="{d1}" fill="{ink}"/>'
             f'<rect x="{22 - w2 / 2 - 1.4:.2f}" y="25.3" width="{w2 + 2.8:.2f}" height="4.2" rx="2.1" fill="{ink}"/>'
-            f'<path transform="translate({22 - w2 / 2:.3f} 28.6)" d="{d2}" fill="{BLACK if preview else "#fff"}"/></svg>')
+            f'<path transform="translate({22 - w2 / 2:.3f} 28.6)" d="{d2}" fill="{BLUE if preview else "#fff"}"/></svg>')
 
 # ------------------------------------------------------------------ 30 mm engraving art (units = mm)
 def tag_front():
