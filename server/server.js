@@ -657,7 +657,7 @@ async function api(req, res, parts, url) {
   if (coll === "tags" && sub === "status" && req.method === "GET") {
     const tid = String(id || "").toUpperCase();
     const ok = TAG_ID.test(tid);
-    return send(res, 200, { id: tid, valid: ok, claimed: !!db.tags[tid], fromBatch: !!db.tagstock[tid] });
+    return send(res, 200, { id: tid, valid: ok, claimed: !!db.tags[tid], fromBatch: !!db.tagstock[tid], retired: !!(db.tagstock[tid] && db.tagstock[tid].retired && !db.tags[tid]) });
   }
   if (coll === "tags" && sub === "key" && req.method === "GET") {
     const tag = db.tags[id];
@@ -727,13 +727,26 @@ async function api(req, res, parts, url) {
   if (coll === "admin" && id === "tag-batches" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
     const by = {};
-    for (const [t, x] of Object.entries(db.tagstock)) { const g = (by[x.batch] = by[x.batch] || { batch: x.batch, label: x.label, at: x.at, count: 0, claimed: 0, ids: [] }); g.count++; g.ids.push(t); if (db.tags[t]) g.claimed++; }
+    for (const [t, x] of Object.entries(db.tagstock)) { if (x.retired) continue; const g = (by[x.batch] = by[x.batch] || { batch: x.batch, label: x.label, at: x.at, count: 0, claimed: 0, ids: [] }); g.count++; g.ids.push(t); if (db.tags[t]) g.claimed++; }
     return send(res, 200, Object.values(by).sort((a, b) => b.at - a.at));
+  }
+  if (coll === "admin" && id === "tag-batch" && req.method === "DELETE") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    const which = url.searchParams.get("batch");
+    let removed = 0, kept = 0;
+    for (const [t, x] of Object.entries(db.tagstock)) {
+      if (x.batch !== which || x.retired) continue;
+      if (db.tags[t]) { kept++; continue; }           // in use: never touched
+      x.retired = Date.now(); removed++;            // kept as a record so a stray printed copy can't be linked
+    }
+    if (!removed && !kept) return send(res, 404, { error: "Batch not found." });
+    save(); log("tag batch retired", which, removed, "unused,", kept, "kept");
+    return send(res, 200, { removed, kept });
   }
   if (coll === "admin" && id === "tag-batch" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
     const which = url.searchParams.get("batch"), base = publicUrl();
-    const ids = Object.entries(db.tagstock).filter(([, x]) => x.batch === which).map(([t]) => t).sort();
+    const ids = Object.entries(db.tagstock).filter(([, x]) => x.batch === which && !x.retired).map(([t]) => t).sort();
     if (!ids.length) return send(res, 404, "not found");
     return send(res, 200, "tag_id,qr_url\n" + ids.map((t) => `${t},${base}/t/${t}`).join("\n") + "\n", { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="trackmypet-tags-${which}.csv"` });
   }
@@ -862,6 +875,7 @@ async function api(req, res, parts, url) {
   if (req.method === "PUT") {
     if (coll === "tags" && cur && cur.ownerId !== uid) return send(res, 403, "tag registered to another account");
     if (coll === "tags" && !cur && !TAG_ID.test(id) && !/^[A-Za-z0-9-]{6,20}$/.test(id)) return send(res, 400, { error: "That isn't a TrackMyPet tag ID." });
+    if (coll === "tags" && !cur && db.tagstock[id] && db.tagstock[id].retired) return send(res, 410, { error: "This tag ID was cancelled and can't be linked. Ask for a new tag." });
     if (coll === "tags" && !cur && db.tagstock[id]) { db.tagstock[id].claimedAt = Date.now(); db.tagstock[id].by = uid; }
     if (coll === "pets" || coll === "tags") body.ownerId = uid;
     if (coll === "posts") { body.authorId = uid; if (cur && cur.hidden) body.hidden = cur.hidden; }

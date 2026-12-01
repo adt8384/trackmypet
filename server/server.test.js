@@ -350,7 +350,7 @@ test("pre-printed tag batches: make IDs, first scan links, location stays privat
   const [tid, qr] = rows[0];
   assert.match(tid, /^TMP-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
   assert.match(qr, new RegExp("/t/" + tid + "$"));
-  assert.deepEqual((await call("GET", "/api/tags/" + tid + "/status")).body, { id: tid, valid: true, claimed: false, fromBatch: true });
+  assert.deepEqual((await call("GET", "/api/tags/" + tid + "/status")).body, { id: tid, valid: true, claimed: false, fromBatch: true, retired: false });
   const pet = (await call("POST", "/api/pets", { name: "Taco", species: "dog" }, u.token)).body.id;
   assert.equal((await call("PUT", "/api/tags/" + tid, { petId: pet, kind: "id", lastPing: { lat: 37.5, lng: -122.26, at: 1 }, history: [{ lat: 37.5, lng: -122.26 }] }, u.token)).status, 200);
   assert.equal((await call("PUT", "/api/tags/" + tid, { petId: "x" }, v.token)).status, 403, "can't take someone else's tag");
@@ -364,4 +364,19 @@ test("pre-printed tag batches: make IDs, first scan links, location stays privat
   assert.equal(batches[0].claimed, 1);
   const r = await call("GET", "/t/" + tid);
   assert.equal(r.status, 302);
+});
+
+test("deleting a batch cancels only its unused tags", async () => {
+  const mod = await user("mod"), w = await user("wes");
+  const rows = (await call("POST", "/api/admin/tag-batch", { count: 4, label: "Delete me" }, mod.token)).text.trim().split("\n").slice(1).map((l) => l.split(",")[0]);
+  const batch = (await call("GET", "/api/admin/tag-batches", null, mod.token)).body.find((b) => b.label === "Delete me").batch;
+  const pet = (await call("POST", "/api/pets", { name: "Roo" }, w.token)).body.id;
+  await call("PUT", "/api/tags/" + rows[0], { petId: pet, kind: "id" }, w.token);
+  assert.equal((await call("DELETE", "/api/admin/tag-batch?batch=" + batch, null, w.token)).status, 403);
+  assert.deepEqual((await call("DELETE", "/api/admin/tag-batch?batch=" + batch, null, mod.token)).body, { removed: 3, kept: 1 });
+  assert.equal((await call("GET", "/api/tags/" + rows[0] + "/status")).body.claimed, true, "used tag untouched");
+  assert.equal((await call("GET", "/api/tags/" + rows[1] + "/status")).body.retired, true);
+  assert.equal((await call("PUT", "/api/tags/" + rows[1], { petId: pet, kind: "id" }, w.token)).status, 410, "cancelled tag can't be linked");
+  const b = (await call("GET", "/api/admin/tag-batches", null, mod.token)).body.find((x) => x.batch === batch);
+  assert.deepEqual([b.count, b.claimed], [1, 1]);
 });

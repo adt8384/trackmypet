@@ -174,6 +174,7 @@
         waitlist: () => req("GET", "/api/admin/waitlist"),
         tagBatch: (count, label) => req("POST", "/api/admin/tag-batch", { count, label }),
         tagBatches: () => req("GET", "/api/admin/tag-batches"),
+        deleteTagBatch: (batch) => req("DELETE", "/api/admin/tag-batch?batch=" + encodeURIComponent(batch)),
         tagBatchCsv: (batch) => req("GET", "/api/admin/tag-batch?batch=" + encodeURIComponent(batch)),
       },
       guestNotify: async (data) => { await req("POST", "/api/notifications", data); },

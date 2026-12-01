@@ -404,3 +404,4 @@ div.poster-photo{display:grid;place-items:center}
 @media(max-width:760px){.qrcard{flex-direction:column;align-items:stretch;text-align:left}.qrimg{align-self:center}}
 .qrcard>.stack-sm{flex:1 1 300px}
 .batchrow{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
+.btn.danger{color:var(--red)}

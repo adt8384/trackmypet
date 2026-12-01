@@ -1725,11 +1725,17 @@ document.addEventListener("click", async (e) => {
 
 /* ------------------------------------------------------------------ first scan of a new tag: link it to a pet */
 const TAG_RE = /^TMP-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+claimView.checked = {};
 function claimView(tagId, tag) {
   const id = String(tagId || "").toUpperCase();
   try { localStorage.removeItem("tmp_claim"); } catch (e) { /* ignore */ }
   if (tag && tag.ownerId && tag.ownerId !== S.me) { $("#view").innerHTML = `<div class="card pad stack-sm"><h1>This tag is registered</h1><p class="muted" style="margin:0">Its owner hasn't linked a pet to it yet. If you found a pet wearing it, <a href="#found">post a found pet</a> so neighbours and the owner can see it.</p></div>`; return; }
   if (!TAG_RE.test(id) && !(tag && tag.ownerId === S.me)) { $("#view").innerHTML = `<div class="card pad stack-sm"><h1>Tag not recognised</h1><p class="muted" style="margin:0">This doesn't look like a TrackMyPet tag ID. Check the code on the back of the tag (TMP-XXXX-XXXX).</p></div>`; return; }
+  if (!tag && S.P.tagStatus && !claimView.checked[id]) {
+    claimView.checked[id] = "pending";
+    S.P.tagStatus(id).then((st) => { claimView.checked[id] = st || {}; if (currentRoute() === "scan") route(); }).catch(() => { claimView.checked[id] = {}; });
+  }
+  if (claimView.checked[id] && claimView.checked[id].retired) { $("#view").innerHTML = `<div class="card pad stack-sm"><h1>This tag was cancelled</h1><p class="muted" style="margin:0">Tag ${esc(id)} was withdrawn before it was used, so it can't be linked to a pet. Ask whoever gave it to you for a new one. Found a pet wearing it? <a href="#found">Post a found pet</a>.</p></div>`; return; }
   const pets = myPets();
   $("#view").innerHTML = `<div class="finder">
     <div class="finder-top">
@@ -1920,11 +1926,18 @@ routes.admin = async function () {
   const drawBatches = async () => {
     const bs = await S.P.admin.tagBatches().catch(() => []);
     $("#tbList").innerHTML = bs.length ? bs.map((b) => `<div class="batchrow"><span><b>${esc(b.label)}</b> <span class="small muted">· ${b.count} tags · ${b.claimed} linked · ${timeAgo(b.at)}</span></span>
-      <span class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm primary" data-bpdf="${esc(b.batch)}" data-label="${esc(b.label)}">${ico("print")} Print sheet (PDF)</button><button class="btn sm" data-bsvg="${esc(b.batch)}" data-label="${esc(b.label)}">QR images for print shop (SVG)</button><button class="btn sm" data-csv="${esc(b.batch)}" data-label="${esc(b.label)}">Spreadsheet (CSV)</button></span></div>`).join("") : `<span class="small muted">No batches yet.</span>`;
+      <span class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm primary" data-bpdf="${esc(b.batch)}" data-label="${esc(b.label)}">${ico("print")} Print sheet (PDF)</button><button class="btn sm" data-bsvg="${esc(b.batch)}" data-label="${esc(b.label)}">QR images for print shop (SVG)</button><button class="btn sm" data-csv="${esc(b.batch)}" data-label="${esc(b.label)}">Spreadsheet (CSV)</button><button class="btn sm ghost danger" data-bdel="${esc(b.batch)}" data-label="${esc(b.label)}" data-count="${b.count}" data-claimed="${b.claimed}">${ico("trash")} ${b.claimed ? `Delete ${b.count - b.claimed} unused` : "Delete"}</button></span></div>`).join("") : `<span class="small muted">No batches yet.</span>`;
     const fname = (x, ext) => `trackmypet-tags-${x.dataset.label.replace(/[^A-Za-z0-9-]+/g, "-")}.${ext}`;
     const rowsOf = async (batch) => String(await S.P.admin.tagBatchCsv(batch)).trim().split("\n").slice(1).map((l) => { const [id, url] = l.split(","); return { id, url }; });
     $$("[data-csv]").forEach((x) => (x.onclick = async () => { try { await saveCsv(fname(x, "csv"), await S.P.admin.tagBatchCsv(x.dataset.csv)); } catch (e) { toast(e.message || "Couldn't download"); } }));
     $$("[data-bpdf]").forEach((x) => (x.onclick = async () => { try { toast("Making the print sheet…"); await S.P.download(fname(x, "pdf"), await PrintKit.batchSheetPdf(await rowsOf(x.dataset.bpdf), x.dataset.label)); } catch (e) { console.error(e); toast(e.message || "Couldn't make the PDF"); } }));
+    $$("[data-bdel]").forEach((x) => (x.onclick = () => {
+      const unused = +x.dataset.count - +x.dataset.claimed, used = +x.dataset.claimed;
+      if (!unused) { toast("Every tag in this batch is in use, so there's nothing to delete."); return; }
+      confirmBox(used ? `Delete ${unused} unused tags from “${x.dataset.label}”?` : `Delete batch “${x.dataset.label}”?`,
+        `${used ? `The ${used} tag${used > 1 ? "s" : ""} already linked to pets keep working. ` : ""}The ${unused} unused tag ID${unused > 1 ? "s" : ""} will be cancelled: if any were already printed, scanning them will say the tag was cancelled instead of letting someone link it. This can't be undone.`,
+        "Delete", async () => { const ok = await guard(() => S.P.admin.deleteTagBatch(x.dataset.bdel)); if (ok) { toast(used ? `Deleted ${unused} unused tags` : "Batch deleted"); drawBatches(); } });
+    }));
     $$("[data-bsvg]").forEach((x) => (x.onclick = async () => { try { await S.P.download(fname(x, "svg"), new Blob([PrintKit.batchSheetSvg(await rowsOf(x.dataset.bsvg))], { type: "image/svg+xml" })); } catch (e) { toast(e.message || "Couldn't make the file"); } }));
   };
   $("#tbf").addEventListener("submit", async (e) => {
