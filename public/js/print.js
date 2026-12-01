@@ -144,8 +144,8 @@
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const x = gx + c * (d + gx), y = top + r * (d + gy);
       doc.setDrawColor(200); doc.circle(x + d / 2, y + d / 2, d / 2);
-      if (markImg) doc.addImage(markImg, "PNG", x + d / 2 - 9, y + 6, 18, 18);
-      doc.addImage(qr, "PNG", x + 36, y + 26, d - 72, d - 72);
+      if (markImg) doc.addImage(markImg, "PNG", x + d / 2 - 9, y + 6, 18, 18, "tmp-mark", "FAST");
+      doc.addImage(qr, "PNG", x + 36, y + 26, d - 72, d - 72, "tmp-petqr", "FAST");
       doc.setFontSize(11); doc.setFont("helvetica", "bold");
       doc.text(`I'm ${pet.name || "lost"}! Scan me`, x + d / 2, y + d - 26, { align: "center" });
       doc.setFont("helvetica", "normal"); doc.setFontSize(9);
@@ -176,7 +176,7 @@
       doc.setDrawColor(190); doc.setLineWidth(0.5); doc.circle(cx, y + D / 2, D / 2);
       doc.setFillColor(150); doc.circle(cx, y + 2.6 * MM, 1.1 * MM, "S");
       const q = 17 * MM;
-      doc.addImage(qrPng(r.url, 400, 4), "PNG", cx - q / 2, y + 4.6 * MM, q, q);
+      doc.addImage(qrPng(r.url, 300, 4), "PNG", cx - q / 2, y + 4.6 * MM, q, q, undefined, "FAST");
       doc.setFont("helvetica", "bold"); doc.setFontSize(6.2); doc.setTextColor(20);
       doc.text(r.id, cx, y + 24.2 * MM, { align: "center" });
       doc.setFont("helvetica", "normal"); doc.setFontSize(5.2);
@@ -207,10 +207,10 @@
       doc.setDrawColor(190); doc.setLineWidth(0.5); doc.circle(cx, y + D / 2, D / 2);
       doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(20);
       const head = "SCAN IF FOUND", tw = doc.getTextWidth(head), lw = mark ? 14 : 0, x0 = cx - (tw + lw) / 2;
-      if (mark) doc.addImage(mark, "PNG", x0, y + 16.5, 11, 11);
+      if (mark) doc.addImage(mark, "PNG", x0, y + 16.5, 11, 11, "tmp-mark", "FAST"); // one copy of the logo, reused
       doc.text(head, x0 + lw, y + 25);
       const q = 80;
-      doc.addImage(qrPng(r.url, 500, 4), "PNG", cx - q / 2, y + 31, q, q);
+      doc.addImage(qrPng(r.url, 300, 4), "PNG", cx - q / 2, y + 31, q, q, undefined, "FAST");
       doc.setFont("helvetica", "bold"); doc.setFontSize(8.5);
       doc.text(r.id, cx, y + 120.5, { align: "center" });
       doc.setFont("helvetica", "normal"); doc.setFontSize(6.3);
