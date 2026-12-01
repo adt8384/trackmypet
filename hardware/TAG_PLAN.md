@@ -130,6 +130,6 @@ Quality gates: 100 % functional test, AQL 1.0 cosmetic sampling, 48 h burn-in on
 ## Live Tag face label
 
 `brand/live-tag/face-print.svg` is the 44 × 32 mm artwork for the front of the GPS Live Tag enclosure:
-black = print in white on a black enclosure by UV print, with the pin dot in brand blue (#1F6FEB) (a one-colour white print without the dot also works);
+black = print in white on a black enclosure by UV print (outlined paw), with the pin dot in brand blue (#1F6FEB); a one-colour white print also works;
 the red hairline is the outline only, do not print it. `face-preview.png` shows how it will look.
 For the Thingy:91 X prototypes, print it on black vinyl sticker stock and apply it to the case.
