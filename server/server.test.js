@@ -238,3 +238,21 @@ test("backups: admin download and daily snapshots (last 7 kept)", async () => {
   assert.equal(files.length, 7);
   assert.ok(files.includes("trackmypet-" + new Date().toISOString().slice(0, 10) + ".json"));
 });
+
+test("share links: preview card with the pet's photo, then on to the post", async () => {
+  const a = await user("sharer");
+  const png = "data:image/png;base64," + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+  const r = await call("POST", "/api/posts", { type: "lost", petName: "Biscuit <b>", species: "dog", where: "Burton Park", text: "Brown beagle, red collar", reward: "$200", photo: png, status: "open" }, a.token);
+  assert.equal(r.status, 201, r.text);
+  const id = r.body.id;
+  const page = await call("GET", "/p/" + id);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type"), /text\/html/);
+  assert.match(page.text, /og:title" content="LOST DOG: Biscuit &lt;b&gt; — Burton Park"/);
+  assert.match(page.text, new RegExp(`og:image" content="[^"]*/p/${id}/photo"`));
+  assert.match(page.text, new RegExp(`#post-${id}`));
+  const img = await fetch(base + "/p/" + id + "/photo");
+  assert.equal(img.headers.get("content-type"), "image/png");
+  assert.equal(Buffer.from(await img.arrayBuffer())[1], 0x50);
+  assert.equal((await call("GET", "/p/nope")).status, 302, "unknown post goes home");
+});
