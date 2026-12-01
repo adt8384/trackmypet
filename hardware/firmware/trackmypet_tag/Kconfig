@@ -1,0 +1,29 @@
+menu "TrackMyPet tag"
+
+config TMP_SERVER_HOST
+	string "TrackMyPet server host name (no https://)"
+	default "trackmypet.onrender.com"
+
+config TMP_TAG_ID
+	string "Tag ID as activated in the app (Live tags)"
+	default "TMP-XXXX-XXXX"
+
+config TMP_DEVICE_KEY
+	string "Device key from the app (Live tags -> Device setup)"
+	default ""
+
+config TMP_DEFAULT_INTERVAL_SEC
+	int "Seconds between reports until the server says otherwise"
+	default 120
+
+config TMP_FIRST_FIX_TIMEOUT_SEC
+	int "GNSS timeout for the first (cold) fix, seconds"
+	default 300
+
+config TMP_FIX_TIMEOUT_SEC
+	int "GNSS timeout for later fixes, seconds"
+	default 90
+
+endmenu
+
+source "Kconfig.zephyr"

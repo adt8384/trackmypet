@@ -33,7 +33,7 @@ public/            the app (HTML/CSS/JS, no build step) — PWA manifest, icons,
 server/server.js   zero-dependency Node server: REST API, Claude vision proxy, Twilio SMS, SendGrid e-mail,
                    tag ping endpoint (HMAC-signed), QR redirect, Stripe webhook
 server/*.test.js   API tests (node --test)
-hardware/          TAG_PLAN.md (BOM, firmware, manufacturing roadmap), tag_simulator.js
+hardware/          TAG_PLAN.md (BOM, manufacturing roadmap), firmware/ (Thingy:91 X live-tag firmware + prebuilt image), tag_simulator.js
 ios/               iPhone app (Capacitor 9) — built and uploaded to TestFlight by .github/workflows/ios-testflight.yml
 brand/             logo (colour, one-colour, wordmark, app icon) + 30 mm ID-tag engraving art and tag IDs
 docs/              TESTFLIGHT.md (beta-testing checklist), APP_STORE.md (iPhone launch steps), PRICING.md (unit economics), DEPLOY.md (hosting, App Store/Play via Capacitor)

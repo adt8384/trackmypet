@@ -76,7 +76,10 @@ One-off costs amortised above (≈ $60k): FCC Part 15/22/24/27 with modular gran
 
 The server reply to every ping tells the tag its next interval (`intervalSec`: 120 normal, 10 in Lost Mode), so the owner flips Lost Mode in the app and the tag picks it up on its next check-in.
 
-### Firmware outline (Zephyr / nRF Connect SDK)
+### Firmware
+A working prototype for the Nordic Thingy:91 X is in `hardware/firmware/` (prebuilt image included). It does GPS, a signed HTTPS report, Lost Mode intervals, and setup over USB.
+
+Outline of the production firmware (Zephyr / nRF Connect SDK):
 1. Boot → attach LTE-M (fallback NB-IoT), PSM + eDRX enabled.
 2. Accelerometer interrupt wakes the CPU when the pet moves.
 3. Get a fix: GNSS with A-GNSS assistance; if no fix in 60 s, use cell-tower location.

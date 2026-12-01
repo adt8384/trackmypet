@@ -133,3 +133,21 @@ test("health endpoint reports storage", async () => {
   assert.equal(h.body.ok, true);
   assert.equal(h.body.storage, "file");
 });
+
+test("signed tag pings with a per-device key", async () => {
+  const crypto = require("node:crypto");
+  process.env.TAG_SECRET = "test-master-secret";
+  try {
+    const d = await user("dana"), e = await user("eve");
+    const k = await call("GET", "/api/tags/TMP-TEST-0001/key", null, d.token);
+    assert.equal(k.status, 200);
+    assert.match(k.body.deviceKey, /^[0-9a-f]{64}$/);
+    assert.equal((await call("GET", "/api/tags/TMP-TEST-0001/key", null, e.token)).status, 404, "only the owner sees the key");
+    const body = JSON.stringify({ lat: 37.5, lng: -122.26, battery: 80 });
+    const sig = crypto.createHmac("sha256", k.body.deviceKey).update("TMP-TEST-0001." + body).digest("hex");
+    const good = await fetch(base + "/api/tags/TMP-TEST-0001/ping", { method: "POST", headers: { "Content-Type": "application/json", "X-Tag-Signature": sig }, body });
+    assert.equal(good.status, 200);
+    const bad = await fetch(base + "/api/tags/TMP-TEST-0001/ping", { method: "POST", headers: { "Content-Type": "application/json", "X-Tag-Signature": "0".repeat(64) }, body });
+    assert.equal(bad.status, 401);
+  } finally { delete process.env.TAG_SECRET; }
+});

@@ -948,6 +948,7 @@ function tagCard(t) {
       ${lp ? `<a class="btn sm" href="https://www.google.com/maps/search/?api=1&query=${lp.lat.toFixed(6)},${lp.lng.toFixed(6)}" target="_blank" rel="noopener">Open in Maps</a>` : ""}
       <button class="btn sm ${t.lostMode ? "" : "red"}" data-lm="${esc(t.id)}">${t.lostMode ? "Turn off Lost Mode" : "Turn on Lost Mode"}</button>
       <button class="btn sm" data-zone="${esc(t.id)}">Safe zone</button>
+      ${S.P.mode === "server" ? `<button class="btn sm" data-devkey="${esc(t.id)}">Device setup</button>` : ""}
       <button class="btn sm ghost" data-unlink="${esc(t.id)}">Unlink</button>
     </div>
     <details id="sim-${esc(t.id)}"><summary class="small" style="cursor:pointer;font-weight:700">Tag simulator (demo — no hardware needed)</summary>
@@ -964,6 +965,7 @@ function bindTag(t) {
     const tag = S.tags.find((x) => x.id === t.id) || t;
     if (b.dataset.lm) await guard(() => S.P.update("tags", tag.id, { lostMode: !tag.lostMode }), tag.lostMode ? "Lost Mode off" : "Lost Mode on — updates every 10 seconds");
     if (b.dataset.zone) zoneForm(tag);
+    if (b.dataset.devkey) deviceSetup(tag);
     if (b.dataset.unlink) confirmBox("Unlink this tag?", "Live location stops showing for this pet until you activate the tag again.", "Unlink", async () => { await guard(async () => { if (tag.petId && petById(tag.petId)) await S.P.update("pets", tag.petId, { tagId: "" }); await S.P.remove("tags", tag.id); }, "Tag unlinked"); });
     if (b.dataset.sim) simulate(tag, b.dataset.sim);
   });
@@ -1003,6 +1005,19 @@ async function simulate(tag, kind) {
   }
 }
 
+async function deviceSetup(tag) {
+  let k;
+  try { k = await S.P.tagKey(tag.id); } catch (e) { toast("Couldn't load the device key"); return; }
+  const row = (label, val) => `<div class="field"><span class="lbl">${esc(label)}</span><div class="row" style="flex-wrap:nowrap"><input class="in" readonly value="${esc(val)}" onclick="this.select()" style="font-family:ui-monospace,monospace;font-size:14px"><button type="button" class="btn sm" data-copy="${esc(val)}">Copy</button></div></div>`;
+  openModal("Set up your tag hardware", `<div class="stack">
+    <p class="small muted" style="margin:0">Put these three values in the tag firmware's <code>prj.conf</code> (see <b>hardware/firmware/README.md</b> in the repo), then build and flash it. The tag signs every location report with its device key.</p>
+    ${row("CONFIG_TMP_SERVER_HOST", k.host)}
+    ${row("CONFIG_TMP_TAG_ID", k.tagId)}
+    ${k.signed ? row("CONFIG_TMP_DEVICE_KEY", k.deviceKey) : `<div class="banner warn small">The server has no <code>TAG_SECRET</code> set, so pings aren't signature-checked. Add TAG_SECRET on the server for real use.</div>`}
+    <p class="small muted" style="margin:0">Keep the device key private: anyone who has it can report this tag's location.</p></div>`, (root) => {
+    $$("[data-copy]", root).forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast("Copied"); } catch (e) { b.previousElementSibling.select(); } }));
+  });
+}
 function zoneForm(tag) {
   const z = tag.safeZone || {};
   openModal("Safe zone", `<form id="zf" class="stack">

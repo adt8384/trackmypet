@@ -156,6 +156,7 @@
         async logout() { try { await req("POST", "/api/auth/logout"); } catch (e) { /* ignore */ } setToken(""); },
       },
       guestNotify: async (data) => { await req("POST", "/api/notifications", data); },
+      tagKey: (id) => req("GET", "/api/tags/" + encodeURIComponent(id) + "/key"),
       subscribe(coll, cb) {
         (listeners[coll] = listeners[coll] || []).push(cb);
         poll(coll);

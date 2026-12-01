@@ -288,10 +288,13 @@ const metersBetween = (a, b) => {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 };
+// Each tag signs its pings with its own device key, derived from TAG_SECRET, so one leaked tag can't sign for others.
+const deviceKey = (tagId) => crypto.createHmac("sha256", env.TAG_SECRET).update("tag:" + tagId).digest("hex");
 function verifyTag(tagId, raw, sig) {
-  if (!env.TAG_SECRET) return true; // development
-  const want = crypto.createHmac("sha256", env.TAG_SECRET).update(tagId + "." + raw).digest("hex");
-  return typeof sig === "string" && sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want));
+  if (!env.TAG_SECRET) return true; // development: signatures not checked
+  if (typeof sig !== "string" || !/^[0-9a-f]{64}$/.test(sig)) return false;
+  const ok = (key) => { const want = crypto.createHmac("sha256", key).update(tagId + "." + raw).digest("hex"); return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want)); };
+  return ok(deviceKey(tagId)) || ok(env.TAG_SECRET);
 }
 function tagPing(tagId, ping) {
   const tag = db.tags[tagId];
@@ -402,6 +405,11 @@ async function api(req, res, parts, url) {
     const { prompt, images } = JSON.parse(await readBody(req));
     try { return send(res, 200, { text: await claude(String(prompt || ""), images) }); }
     catch (e) { return send(res, 502, { error: e.message }); }
+  }
+  if (coll === "tags" && sub === "key" && req.method === "GET") {
+    const tag = db.tags[id];
+    if (!uid || !tag || tag.ownerId !== uid) return send(res, 404, "not found");
+    return send(res, 200, { tagId: id, deviceKey: env.TAG_SECRET ? deviceKey(id) : "", signed: !!env.TAG_SECRET, host: publicUrl().replace(/^https?:\/\//, "") });
   }
   if (coll === "tags" && sub === "ping" && req.method === "POST") {
     const raw = await readBody(req);
