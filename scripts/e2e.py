@@ -22,7 +22,7 @@ with sync_playwright() as p:
     # guest tries to post -> sign-up sheet
     page.click("#postBtn"); page.wait_for_timeout(300)
     assert page.locator("#authf").count() == 1, "auth prompt for guest"
-    page.click("[data-m=signup]")
+    page.click("[data-m=signup]"); page.wait_for_selector("#au3"); page.wait_for_timeout(300)
     email = "sam%d@example.com" % int(time.time())
     page.fill("#au3", "Sam Tester"); page.fill("#au1", email); page.fill("#au2", "password123"); page.fill("#au4", "San Carlos"); page.fill("#au5", "94070"); page.fill("#au6", "(650) 555-0199")
     page.click("#authGo"); page.wait_for_timeout(2500)

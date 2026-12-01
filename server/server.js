@@ -59,7 +59,7 @@ for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "RESEND_API_KEY", "SEND
 
 /* ----------------------------------------------------------------- storage */
 // Everything lives in memory (small-to-medium scale) and is written through to Postgres or a JSON file.
-const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback", "pushsubs", "config", "tagstock"];
+const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback", "pushsubs", "config", "tagstock", "invites"];
 const ALL = COLLECTIONS.concat(PRIVATE);
 let db = Object.fromEntries(ALL.map((c) => [c, {}]));
 
@@ -254,6 +254,25 @@ function useToken(kind, raw) {
 // Tag IDs: TMP-XXXX-XXXX from an alphabet without look-alikes (no 0/O, 1/I/L), so they're easy to type from a tag.
 const TAG_ID = /^TMP-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const TAG_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+/* One-time invite links: an admin makes one per Nextdoor post (or person). The first sign-up through it
+   gets one free engraved QR tag, reserved from tag stock; after that the link only offers a normal sign-up. */
+const INVITE_DAYS = 30;
+const newInviteCode = () => Array.from(crypto.randomBytes(10), (b) => TAG_ALPHABET[b % TAG_ALPHABET.length]).join("");
+function inviteStatus(inv) { return !inv ? "unknown" : inv.usedBy ? "used" : inv.expiresAt < Date.now() ? "expired" : "open"; }
+function reserveTagId(code) {
+  // Always a fresh ID: tags from a printed batch may already be in someone's hand at a dog park.
+  let t; do { t = newTagId(); } while (db.tags[t] || db.tagstock[t]);
+  db.tagstock[t] = { batch: "invites", label: "Invite links (free tags)", at: Date.now() };
+  db.tagstock[t].invite = code;
+  return t;
+}
+function redeemInvite(code, uid) {
+  const inv = db.invites[String(code || "").toUpperCase()];
+  if (inviteStatus(inv) !== "open") return { status: inviteStatus(inv) };
+  inv.usedBy = uid; inv.usedAt = Date.now(); inv.tagId = reserveTagId(String(code).toUpperCase());
+  db.profiles[uid].freeTag = { tagId: inv.tagId, at: inv.usedAt, invite: String(code).toUpperCase() };
+  return { status: "redeemed", tagId: inv.tagId };
+}
 const newTagId = () => "TMP-" + Array.from(crypto.randomBytes(8), (b, i) => (i === 4 ? "-" : "") + TAG_ALPHABET[b % TAG_ALPHABET.length]).join("");
 const isAdmin = (uid) => {
   const a = accountByUid(uid), list = String(env.ADMIN_EMAILS || env.SUPPORT_EMAIL || "").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
@@ -297,7 +316,7 @@ async function geocodeMissing() {
   for (const p of Object.values(db.posts)) {
     if (p.where && typeof p.lat !== "number" && !p.geoTried) {
       const g = await geocode(placeQuery(p.where, p)); p.geoTried = true; changed++;
-      if (g) Object.assign(p, g);
+      if (g) { Object.assign(p, g); fanOutWalkers(p); }
     }
     for (const c of p.comments || []) {
       if (c.kind === "sighting" && c.where && typeof c.lat !== "number" && !c.geoTried) {
@@ -437,6 +456,33 @@ function fanOutArea(post) {
     const text = `TrackMyPet: ${title} — ${post.where || post.neighborhood || ""}\n${publicUrl()}/p/${post.id}`;
     Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, title, text), pushAll(p, title, post.where || post.neighborhood || "", "post-" + post.id, uid)]).catch(() => {});
   }
+}
+
+/** Walkers, sitters and trainers who are out on a walk get lost-pet alerts for wherever they are now. */
+const WALK_RADIUS_M = 1600; // about a mile
+function fanOutWalkers(post) {
+  if (post.type !== "lost" || post.status === "reunited" || typeof post.lat !== "number" || typeof post.lng !== "number") return 0;
+  const postId = post.id || Object.keys(db.posts).find((k) => db.posts[k] === post);
+  const done = new Set(post.walkersAlerted || []);
+  let n = 0;
+  for (const [uid, p] of Object.entries(db.profiles)) {
+    const w = p.onWalk;
+    if (!p.proRole || !w || !(w.until > Date.now()) || typeof w.lat !== "number" || uid === post.authorId || done.has(uid) || (p.blocked || []).includes(post.authorId)) continue;
+    const m = metersBetween(w, post);
+    if (m > WALK_RADIUS_M) continue;
+    const mi = (m / 1609.34).toFixed(1);
+    addNotification({ to: uid, kind: "walk", title: `Lost ${post.species || "pet"} ${mi} mi from your walk: ${post.petName || ""}`.trim(), body: `Last seen ${post.where || "nearby"}. If you spot them, tap "I saw this pet" on the alert.`, postId, petId: post.petId || "" });
+    done.add(uid); n++;
+  }
+  if (n) { post.walkersAlerted = Array.from(done); save(); }
+  return n;
+}
+function cleanWalk(w) {
+  if (w === null) return null;
+  if (!isObj(w)) return undefined;
+  const lat = +w.lat, lng = +w.lng, until = Math.min(+w.until || 0, Date.now() + 4 * 3600e3);
+  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180) || !(until > Date.now())) return undefined;
+  return { lat: +lat.toFixed(5), lng: +lng.toFixed(5), until, startedAt: +w.startedAt || Date.now() };
 }
 
 /* ----------------------------------------------------------------- AI */
@@ -695,9 +741,10 @@ async function api(req, res, parts, url) {
         displayName: name, email, phone: String(b.phone || prev.phone || "").slice(0, 40),
         neighborhood: String(b.neighborhood || prev.neighborhood || "").slice(0, 80), zip: String(b.zip || prev.zip || "").slice(0, 12),
       });
+      const invite = b.invite ? redeemInvite(b.invite, newUid) : null;
       const token = newSession(newUid); save();
       sendVerify(email).catch((e) => log("verify mail", e.message));
-      return send(res, 201, { token, uid: newUid, email });
+      return send(res, 201, { token, uid: newUid, email, invite });
     }
     return send(res, 404, "not found");
   }
@@ -771,6 +818,27 @@ async function api(req, res, parts, url) {
     if (limited("geo:" + uid, 30, 10 * 60e3)) return send(res, 429, { error: "Too many look-ups — drop the pin by hand." });
     const g = await geocode(url.searchParams.get("q"));
     return g ? send(res, 200, g) : send(res, 404, { error: "Couldn't find that place — drop the pin by hand." });
+  }
+  if (coll === "invites" && id && req.method === "GET") {
+    const inv = db.invites[String(id).toUpperCase()];
+    return send(res, 200, { status: inviteStatus(inv), freeTag: inviteStatus(inv) === "open" });
+  }
+  if (coll === "admin" && id === "invite" && req.method === "POST") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    const b = JSON.parse(await readBody(req) || "{}");
+    let code; do { code = newInviteCode(); } while (db.invites[code]);
+    db.invites[code] = { createdBy: uid, at: Date.now(), note: String(b.note || "").trim().slice(0, 120), expiresAt: Date.now() + INVITE_DAYS * 864e5 };
+    save();
+    return send(res, 201, { code, url: `${publicUrl()}/i/${code}`, expiresAt: db.invites[code].expiresAt });
+  }
+  if (coll === "admin" && id === "invites" && req.method === "GET") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    return send(res, 200, Object.entries(db.invites).map(([code, x]) => {
+      const who = x.usedBy && db.profiles[x.usedBy];
+      return { code, url: `${publicUrl()}/i/${code}`, note: x.note, at: x.at, expiresAt: x.expiresAt, status: inviteStatus(x), tagId: x.tagId || "",
+        tagActivated: !!(x.tagId && db.tags[x.tagId]), usedAt: x.usedAt || null,
+        name: who ? who.displayName || "" : "", email: x.usedBy ? (accountByUid(x.usedBy) || [""])[0] : "", neighborhood: who ? who.neighborhood || "" : "" };
+    }).sort((a, b) => b.at - a.at));
   }
   if (coll === "admin" && id === "waitlist" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
@@ -887,7 +955,7 @@ async function api(req, res, parts, url) {
     if (req.method === "GET") return sendList(req, res, coll + "|" + (uid || ""), () => {
       let rows = list(coll);
       if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
-      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
+      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, freeTag: p.id === uid ? p.freeTag : undefined, proRole: p.proRole || undefined, onWalk: p.id === uid ? p.onWalk : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
       if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : publicPet(p)));
       if (coll === "posts") rows = rows.map((p) => (p.authorId === uid ? p : publicPost(p)));
       if (coll === "tags") rows = rows.map((t) => (t.ownerId === uid ? t : publicTag(t)));
@@ -907,7 +975,7 @@ async function api(req, res, parts, url) {
       if (coll === "posts" && !(Math.abs(doc.lat) <= 90 && Math.abs(doc.lng) <= 180 && typeof doc.lat === "number" && typeof doc.lng === "number")) { delete doc.lat; delete doc.lng; }
       if (coll === "pets" || coll === "tags") doc.ownerId = uid;
       db[coll][nid] = doc; save();
-      if (coll === "posts") { fanOutArea(Object.assign({ id: nid }, doc)); if (doc.where && typeof doc.lat !== "number") geocodeMissing().catch(() => {}); }
+      if (coll === "posts") { fanOutArea(Object.assign({ id: nid }, doc)); fanOutWalkers(doc); if (doc.where && typeof doc.lat !== "number") geocodeMissing().catch(() => {}); }
       return send(res, 201, { id: nid });
     }
     return send(res, 405, "method");
@@ -932,6 +1000,11 @@ async function api(req, res, parts, url) {
   if (!isObj(body)) return send(res, 400, "object body required");
   if (coll === "profiles" && id !== uid) return send(res, 403, "forbidden");
   if (coll === "posts") delete body.hidden;
+  if (coll === "profiles") {
+    delete body.freeTag; if (req.method === "PUT" && cur && cur.freeTag) body.freeTag = cur.freeTag; // set only by an invite
+    if ("proRole" in body && !["", "walker", "sitter", "trainer"].includes(body.proRole)) delete body.proRole;
+    if ("onWalk" in body) { const w = cleanWalk(body.onWalk); if (w === undefined) delete body.onWalk; else body.onWalk = w; }
+  }
   if (coll !== "profiles" && cur && !owns(coll, cur, uid)) {
     // Neighbours may add comments to a post and record scans on a tag; nothing else.
     const allowed = coll === "posts" ? ["comments"] : coll === "tags" ? ["scans"] : [];
@@ -991,6 +1064,21 @@ function sharePage(req, res, postId, wantPhoto) {
   return send(res, 200, html, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
 }
 
+/* /i/<code>: an invite link. Shows a preview card when pasted on Nextdoor or Facebook, then opens the join page. */
+function invitePage(req, res, code) {
+  const c = String(code).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20);
+  const base = (publicUrl() || ("https://" + (req.headers.host || "localhost"))).replace(/\/$/, "");
+  const title = "Lost your pet? Alert your neighbours on TrackMyPet";
+  const desc = "Free lost-pet alert to everyone nearby, photo matching, and a printable flyer. Sign up with this link for a free QR collar tag.";
+  const dest = `/#join-${c}`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${htmlEsc(title)}</title><meta property="og:type" content="website"><meta property="og:site_name" content="TrackMyPet">
+<meta property="og:title" content="${htmlEsc(title)}"><meta property="og:description" content="${htmlEsc(desc)}"><meta property="og:image" content="${htmlEsc(base + "/logo-horizontal.png")}">
+<meta property="og:url" content="${htmlEsc(base + "/i/" + c)}"><meta name="twitter:card" content="summary_large_image"><meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0;url=${htmlEsc(dest)}"></head><body><p><a href="${htmlEsc(dest)}">${htmlEsc(title)}</a></p><script>location.replace(${JSON.stringify(dest)})</script></body></html>`;
+  return send(res, 200, html, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+}
+
 const staticCache = new Map();
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
@@ -1030,6 +1118,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (parts[0] === "api") return await api(req, res, parts, url);
     if (parts[0] === "p" && parts[1]) return sharePage(req, res, parts[1], parts[2] === "photo");
+    if (parts[0] === "i" && parts[1]) return invitePage(req, res, parts[1]);
     if (parts[0] === "t" && parts[1]) {
       const tag = db.tags[parts[1]];
       if (tag) {
