@@ -387,3 +387,13 @@ div.poster-photo{display:grid;place-items:center}
 .pickpet img,.pickpet .ph{width:48px;height:48px;border-radius:10px;object-fit:cover;flex:none}
 .pickpet span{display:flex;flex-direction:column;line-height:1.25;min-width:0}.pickpet small{color:var(--muted);font-size:12px}
 .pickpet:focus-within{outline:3px solid #1f6feb;outline-offset:2px}
+
+/* Share sheet */
+.ctarow{flex-wrap:wrap;gap:8px}
+.sharegrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.sharebtn{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 6px;border:1px solid var(--line);border-radius:14px;text-decoration:none;color:inherit;font-weight:600;font-size:.86rem}
+.sharebtn:hover{background:var(--soft,rgb(0 0 0/.04))}
+.sharebadge{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:1.1rem;background:var(--teal,#0e7c7b)}
+.sharebadge .ico{width:20px;height:20px}
+.crosspost .btn{justify-content:center}
+@media (min-width:520px){.sharegrid{grid-template-columns:repeat(6,1fr)}}

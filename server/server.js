@@ -432,7 +432,7 @@ function fanOutArea(post) {
     const same = (p.zip && post.zip && String(p.zip).trim() === String(post.zip).trim()) || (p.neighborhood && norm(p.neighborhood) === norm(post.neighborhood));
     if (!same) continue;
     const title = post.type === "lost" ? `Lost ${post.species || "pet"} near you: ${post.petName || ""}` : `Found ${post.species || "pet"} near you`;
-    const text = `TrackMyPet: ${title} — ${post.where || post.neighborhood || ""}\n${publicUrl()}/#post-${post.id}`;
+    const text = `TrackMyPet: ${title} — ${post.where || post.neighborhood || ""}\n${publicUrl()}/p/${post.id}`;
     Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, title, text), pushAll(p, title, post.where || post.neighborhood || "", "post-" + post.id, uid)]).catch(() => {});
   }
 }
@@ -875,6 +875,42 @@ async function api(req, res, parts, url) {
   return send(res, 405, "method");
 }
 
+/* /p/<postId>: a share link. Link-preview robots (Facebook, Nextdoor, WhatsApp, X, iMessage) don't run
+   the app, so this page carries Open Graph tags with the pet's photo; people are sent on to the post. */
+function htmlEsc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+function postPhoto(post) {
+  const pet = post.petId && db.pets[post.petId];
+  return post.photo || (pet && (pet.photos || [])[0]) || "";
+}
+function sharePage(req, res, postId, wantPhoto) {
+  const post = db.posts[postId];
+  if (!post || post.hidden) { res.writeHead(302, { Location: "/" }); return res.end(); }
+  if (wantPhoto) {
+    const m = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/.exec(postPhoto(post));
+    if (!m) { res.writeHead(302, { Location: "/logo-mark.png" }); return res.end(); }
+    res.writeHead(200, { "Content-Type": m[1], "Cache-Control": "public, max-age=3600" });
+    return res.end(Buffer.from(m[2], "base64"));
+  }
+  const base = (publicUrl() || ("https://" + (req.headers.host || "localhost"))).replace(/\/$/, "");
+  const sp = (post.species || "pet").toUpperCase(), where = post.where || post.neighborhood || "";
+  const title = post.status === "reunited" ? `${post.petName || "This pet"} is home!`
+    : post.type === "lost" ? `LOST ${sp}: ${post.petName || ""}${where ? " — " + where : ""}`
+    : post.type === "found" ? `FOUND ${sp}${where ? " near " + where : ""}`
+    : post.type === "sighting" ? `Pet sighting${where ? " near " + where : ""}` : "TrackMyPet";
+  const desc = String(post.text || post.description || "Lost & found pets in your neighbourhood.").slice(0, 200) + (post.reward ? ` Reward: ${post.reward}.` : "");
+  const img = postPhoto(post) ? `${base}/p/${encodeURIComponent(postId)}/photo` : `${base}/logo-horizontal.png`;
+  const dest = `/#post-${encodeURIComponent(postId)}`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${htmlEsc(title)} · TrackMyPet</title>
+<meta property="og:type" content="article"><meta property="og:site_name" content="TrackMyPet">
+<meta property="og:title" content="${htmlEsc(title)}"><meta property="og:description" content="${htmlEsc(desc)}">
+<meta property="og:image" content="${htmlEsc(img)}"><meta property="og:url" content="${htmlEsc(base + "/p/" + encodeURIComponent(postId))}">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${htmlEsc(title)}"><meta name="twitter:description" content="${htmlEsc(desc)}"><meta name="twitter:image" content="${htmlEsc(img)}">
+<meta http-equiv="refresh" content="0;url=${htmlEsc(dest)}"></head>
+<body><p><a href="${htmlEsc(dest)}">${htmlEsc(title)} — open on TrackMyPet</a></p><script>location.replace(${JSON.stringify(dest)})</script></body></html>`;
+  return send(res, 200, html, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+}
+
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
     return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "", premiumLive: env.PREMIUM_LIVE === "1", vapidKey: (vapid() || {}).publicKey || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
@@ -906,6 +942,7 @@ const server = http.createServer(async (req, res) => {
   const parts = url.pathname.split("/").filter(Boolean);
   try {
     if (parts[0] === "api") return await api(req, res, parts, url);
+    if (parts[0] === "p" && parts[1]) return sharePage(req, res, parts[1], parts[2] === "photo");
     if (parts[0] === "t" && parts[1]) {
       const tag = db.tags[parts[1]];
       if (tag) {
