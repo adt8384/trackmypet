@@ -111,3 +111,21 @@ Point `server.url` in `capacitor.config.json` at your deployed `PUBLIC_URL`, and
 
 Keep the disk: the server also writes a **daily JSON backup** to `/var/data/backups/` (last 7 days), and admins can
 download a full backup any time from **Review reports → Download backup**.
+
+
+## Alerts on phones and computers (browser push)
+
+Nothing to set up: the server makes its push keys on first start and keeps them in the database.
+People turn alerts on from the banner on the Paw Feed or **Profile & settings → Alerts on this device**.
+On iPhone, web alerts only work after **Share → Add to Home Screen** (iOS 16.4+); the app explains this.
+To pin your own keys instead, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`).
+
+## Safety defaults
+
+- Phone numbers and e-mails on lost/found **posts** are private unless the poster ticks "Show my phone and e-mail";
+  neighbours use **Send message** instead. Pet pages follow each pet's "Show my phone / e-mail" settings.
+- Messages that mention payment, gift cards, Zelle, codes etc. are flagged with a warning to the recipient.
+- Anyone can **block** a person (from a post's Report form or a message in Alerts).
+- Once `MAIL_FROM` is set (your verified domain), people must confirm their e-mail before posting.
+  `REQUIRE_VERIFIED=0` turns that off.
+- If photo matching starts failing (key revoked, out of credit), admins get an e-mail, at most every 6 hours.

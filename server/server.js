@@ -17,6 +17,9 @@
  *   PORT, PUBLIC_URL
  *   DATABASE_URL        Postgres connection string (Neon, Render Postgres, Supabase…). Without it data goes to DATA_FILE (JSON).
  *   DATA_FILE           JSON database file when DATABASE_URL is not set (default data/db.json)
+ *   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY  browser push keys (optional: made once and saved in the database)
+ *   REQUIRE_VERIFIED=0  let people post before confirming their e-mail (default: required once MAIL_FROM is set)
+ *   PREMIUM_LIVE=1      sell Premium (default: shown as "coming soon" with a waitlist)
  *   BACKUPS=0           no daily JSON snapshots (default: on, kept in BACKUP_DIR, last 7)
  *   GEOCODE=0           no address look-ups for the map
  *   SEED_DEMO=0         no sample neighbourhood (removes it if it was loaded earlier)
@@ -55,7 +58,7 @@ for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "RESEND_API_KEY", "SEND
 
 /* ----------------------------------------------------------------- storage */
 // Everything lives in memory (small-to-medium scale) and is written through to Postgres or a JSON file.
-const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback"];
+const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback", "pushsubs", "config"];
 const ALL = COLLECTIONS.concat(PRIVATE);
 let db = Object.fromEntries(ALL.map((c) => [c, {}]));
 
@@ -368,8 +371,27 @@ function sendPush(deviceToken, title, body, hash) {
     req.end(payload);
   });
 }
-function pushAll(profile, title, body, hash) {
-  return Promise.allSettled((profile.pushTokens || []).map((t) => sendPush(t, title, body, hash)));
+/* Browser (Web Push) notifications. VAPID keys come from VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY, or are made once and kept in the database. */
+let webpush = null;
+function vapid() {
+  if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) return { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY };
+  if (!db.config.vapid) { try { db.config.vapid = require("web-push").generateVAPIDKeys(); save(); } catch (e) { return null; } }
+  return db.config.vapid;
+}
+function sendWebPush(uid, title, body, hash) {
+  const subs = Object.entries(db.pushsubs).filter(([, x]) => x.uid === uid);
+  if (!subs.length) return Promise.resolve();
+  const keys = vapid(); if (!keys) return Promise.resolve();
+  try { webpush = webpush || require("web-push"); } catch (e) { return Promise.resolve(); }
+  const payload = JSON.stringify({ title, body: String(body || "").slice(0, 180), hash: hash || "alerts" });
+  const opts = { vapidDetails: { subject: "mailto:" + (env.SUPPORT_EMAIL || "alerts@trackmypet.app"), publicKey: keys.publicKey, privateKey: keys.privateKey }, TTL: 6 * 3600, urgency: "high" };
+  return Promise.allSettled(subs.map(([k, x]) => webpush.sendNotification(x.sub, payload, opts).catch((e) => {
+    if (e.statusCode === 404 || e.statusCode === 410) { delete db.pushsubs[k]; save(); } // phone unsubscribed or app removed
+    else log("web push", e.statusCode || "", e.message);
+  })));
+}
+function pushAll(profile, title, body, hash, uid) {
+  return Promise.allSettled((profile.pushTokens || []).map((t) => sendPush(t, title, body, hash)).concat(uid ? [sendWebPush(uid, title, body, hash)] : []));
 }
 
 function log(...a) { console.log(new Date().toISOString(), ...a); }
@@ -384,9 +406,13 @@ function deliver(n) {
   const contact = [n.fromName, n.fromPhone, n.fromEmail].filter(Boolean).join(" · ");
   const text = `TrackMyPet: ${n.title}${n.body ? "\n" + n.body : ""}${contact ? "\nContact: " + contact : ""}\n${link}`;
   const hash = n.postId ? "post-" + n.postId : n.petId ? "pet-" + n.petId : "alerts";
-  Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, n.title, text), pushAll(p, n.title, n.body || contact, hash)]).catch(() => {});
+  Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, n.title, text), pushAll(p, n.title, n.body || contact, hash, n.to)]).catch(() => {});
 }
+const SCAM_WORDS = /\b(gift ?cards?|venmo|zelle|cash ?app|paypal|wire|western union|moneygram|bitcoin|crypto|deposit|send (me )?(the )?money|pay (me|first|upfront)|verification code|6.digit code|shipping fee|transport fee)\b/i;
 function addNotification(n) {
+  const to = db.profiles[n.to];
+  if (to && n.from && (to.blocked || []).includes(n.from)) return "blocked"; // silently dropped
+  if (SCAM_WORDS.test([n.title, n.body].join(" "))) n.scamRisk = true;
   const id = newId();
   db.notifications[id] = Object.assign({ read: false, createdAt: Date.now() }, n);
   save();
@@ -398,12 +424,12 @@ function fanOutArea(post) {
   if (post.type !== "lost" && post.type !== "found") return;
   const norm = (s) => String(s || "").trim().toLowerCase();
   for (const [uid, p] of Object.entries(db.profiles)) {
-    if (uid === post.authorId || p.areaAlerts === false) continue;
+    if (uid === post.authorId || p.areaAlerts === false || (p.blocked || []).includes(post.authorId)) continue;
     const same = (p.zip && post.zip && String(p.zip).trim() === String(post.zip).trim()) || (p.neighborhood && norm(p.neighborhood) === norm(post.neighborhood));
     if (!same) continue;
     const title = post.type === "lost" ? `Lost ${post.species || "pet"} near you: ${post.petName || ""}` : `Found ${post.species || "pet"} near you`;
     const text = `TrackMyPet: ${title} — ${post.where || post.neighborhood || ""}\n${publicUrl()}/p/${post.id}`;
-    Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, title, text), pushAll(p, title, post.where || post.neighborhood || "", "post-" + post.id)]).catch(() => {});
+    Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, title, text), pushAll(p, title, post.where || post.neighborhood || "", "post-" + post.id, uid)]).catch(() => {});
   }
 }
 
@@ -425,6 +451,14 @@ async function claude(prompt, images, maxTokens = 1500) {
   return (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }
 
+let aiAlertAt = 0;
+function alertAdminsAi(message) {
+  if (Date.now() - aiAlertAt < 6 * 3600e3) return;
+  aiAlertAt = Date.now();
+  const to = String(env.ADMIN_EMAILS || env.SUPPORT_EMAIL || "").split(",").map((x) => x.trim()).filter(Boolean);
+  log("AI failing:", message);
+  to.forEach((a) => sendEmail(a, "TrackMyPet: photo matching is failing", `Photo matching just failed with:\n\n${message}\n\nUntil it's fixed, found-pet searches fall back to matching on species, colour and area only.\nCheck: ${publicUrl()}/api/ai/check\nUsual causes: the Anthropic key was changed or revoked, or the account ran out of credit (console.anthropic.com → Plans & Billing).\n\n(You'll get at most one of these every 6 hours.)`).catch(() => {}));
+}
 // Tiny live test of the key + model (text only, cached for a minute so it can't be used to run up the bill).
 let aiCheckCache = null;
 async function aiCheck() {
@@ -501,6 +535,17 @@ function readBody(req) {
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
+}
+/* What strangers may see. Owners choose per pet (showPhone / showEmail) and per post (contact.public); otherwise
+   people reach them through in-app messages, so scammers can't harvest numbers from the feed. */
+function publicPet(p) {
+  const c = p.contact || {};
+  return Object.assign({}, p, { microchip: undefined, contact: { name: c.name, showPhone: c.showPhone, showEmail: c.showEmail, phone: c.showPhone !== false ? c.phone : "", email: c.showEmail !== false ? c.email : "" } });
+}
+function publicPost(p) {
+  if (!p.contact) return p;
+  const c = p.contact;
+  return Object.assign({}, p, { contact: c.public ? c : { public: false, hasPhone: !!c.phone, hasEmail: !!c.email } });
 }
 function owns(coll, doc, uid) {
   if (!doc) return true;
@@ -601,7 +646,7 @@ async function api(req, res, parts, url) {
     if (p.length > 6000 || !/^You (are helping a lost-and-found pet service|compare animal photos for a lost-and-found pet service)/.test(p) || (images || []).length > 10)
       return send(res, 400, { error: "Unsupported AI request." });
     try { return send(res, 200, { text: await claude(String(prompt || ""), images) }); }
-    catch (e) { console.error("ai", e.message); return send(res, 502, { error: e.message }); }
+    catch (e) { console.error("ai", e.message); alertAdminsAi(e.message); return send(res, 502, { error: e.message }); }
   }
   if (coll === "tags" && sub === "key" && req.method === "GET") {
     const tag = db.tags[id];
@@ -631,14 +676,29 @@ async function api(req, res, parts, url) {
     }
     for (const [k, a] of Object.entries(db.accounts)) if (a.uid === uid) delete db.accounts[k];
     for (const [k, x] of Object.entries(db.sessions)) if (x.uid === uid) delete db.sessions[k];
+    for (const [k, x] of Object.entries(db.pushsubs)) if (x.uid === uid) delete db.pushsubs[k];
     save(); log("account deleted", uid);
     return send(res, 204, "");
+  }
+  if (coll === "push") {
+    if (!uid) return send(res, 401, { error: "Please log in." });
+    const b = JSON.parse(await readBody(req) || "{}");
+    const sub = b.subscription || {};
+    if (!sub.endpoint || !/^https:\/\//.test(sub.endpoint) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return send(res, 400, { error: "bad subscription" });
+    const k = sha(sub.endpoint);
+    if (req.method === "POST") { db.pushsubs[k] = { uid, sub: { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }, ua: String(req.headers["user-agent"] || "").slice(0, 120), at: Date.now() }; save(); return send(res, 201, { ok: true }); }
+    if (req.method === "DELETE") { delete db.pushsubs[k]; save(); return send(res, 204, ""); }
+    return send(res, 405, "method");
   }
   if (coll === "geocode" && req.method === "GET") {
     if (!uid) return send(res, 401, { error: "Please log in." });
     if (limited("geo:" + uid, 30, 10 * 60e3)) return send(res, 429, { error: "Too many look-ups — drop the pin by hand." });
     const g = await geocode(url.searchParams.get("q"));
     return g ? send(res, 200, g) : send(res, 404, { error: "Couldn't find that place — drop the pin by hand." });
+  }
+  if (coll === "admin" && id === "waitlist" && req.method === "GET") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    return send(res, 200, Object.entries(db.profiles).filter(([, p]) => p.premiumWaitlist).map(([u, p]) => ({ name: p.displayName || "", email: (accountByUid(u) || [""])[0] || p.email || "", neighborhood: p.neighborhood || "", at: p.premiumWaitlist })).sort((a, b) => b.at - a.at));
   }
   if (coll === "admin" && id === "backup" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
@@ -712,8 +772,9 @@ async function api(req, res, parts, url) {
     if (req.method === "GET") {
       let rows = list(coll);
       if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
-      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
-      if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : Object.assign({}, p, { microchip: undefined })));
+      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
+      if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : publicPet(p)));
+      if (coll === "posts") rows = rows.map((p) => (p.authorId === uid ? p : publicPost(p)));
       if (coll === "posts") rows = rows.filter((p) => !p.hidden || p.authorId === uid || (uid && isAdmin(uid))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 300);
       return send(res, 200, rows);
     }
@@ -721,6 +782,10 @@ async function api(req, res, parts, url) {
       const doc = JSON.parse(await readBody(req));
       if (!isObj(doc)) return send(res, 400, "object body required");
       if (coll === "notifications") { const nid = addNotification(Object.assign(doc, { from: uid })); return send(res, 201, { id: nid }); }
+      if (coll === "posts" && env.MAIL_FROM && (env.REQUIRE_VERIFIED || "1") !== "0") {
+        const a = accountByUid(uid);
+        if (a && !a[1].verified && !a[1].demo) return send(res, 403, { error: "Please confirm your e-mail first. Tap the link we sent you (or “Send it again” at the top of the Paw Feed).", code: "verify" });
+      }
       const nid = newId();
       if (coll === "posts") doc.authorId = uid;
       if (coll === "posts" && !(Math.abs(doc.lat) <= 90 && Math.abs(doc.lng) <= 180 && typeof doc.lat === "number" && typeof doc.lng === "number")) { delete doc.lat; delete doc.lng; }
@@ -738,6 +803,8 @@ async function api(req, res, parts, url) {
     if (coll === "notifications" && cur.to !== uid) return send(res, 404, "not found");
     if (coll === "posts" && cur.hidden && cur.authorId !== uid && !(uid && isAdmin(uid))) return send(res, 404, "not found");
     if (coll === "profiles" && id !== uid) return send(res, 200, { id, displayName: cur.displayName, neighborhood: cur.neighborhood, zip: cur.zip, plan: cur.plan });
+    if (coll === "pets" && cur.ownerId !== uid) return send(res, 200, Object.assign({ id }, publicPet(cur)));
+    if (coll === "posts" && cur.authorId !== uid) return send(res, 200, Object.assign({ id }, publicPost(cur)));
     return send(res, 200, Object.assign({ id }, cur));
   }
   if (req.method === "DELETE") {
@@ -806,7 +873,7 @@ function sharePage(req, res, postId, wantPhoto) {
 
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
-    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
+    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "", premiumLive: env.PREMIUM_LIVE === "1", vapidKey: (vapid() || {}).publicKey || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
   }
   let file = path.normalize(path.join(ROOT, decodeURIComponent(pathname === "/" ? "/index.html" : pathname)));
   if (!file.startsWith(ROOT)) return send(res, 403, "forbidden");

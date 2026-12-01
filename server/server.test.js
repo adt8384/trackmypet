@@ -256,3 +256,86 @@ test("share links: preview card with the pet's photo, then on to the post", asyn
   assert.equal(Buffer.from(await img.arrayBuffer())[1], 0x50);
   assert.equal((await call("GET", "/p/nope")).status, 302, "unknown post goes home");
 });
+
+test("Premium is 'coming soon' by default, with an admin-only waitlist", async () => {
+  assert.match((await call("GET", "/config.js")).text, /"premiumLive":false/);
+  const w = await user("wendy");
+  assert.equal((await call("PATCH", "/api/profiles/" + w.uid, { premiumWaitlist: Date.now() }, w.token)).status, 200);
+  const mine = (await call("GET", "/api/profiles", null, w.token)).body.find((p) => p.id === w.uid);
+  assert.ok(mine.premiumWaitlist, "own profile shows the waitlist flag");
+  assert.equal((await call("GET", "/api/admin/waitlist", null, w.token)).status, 403);
+  assert.ok((await call("GET", "/api/admin/waitlist", null, (await user("mod")).token)).body.some((x) => x.email === "wendy@example.com"));
+});
+
+test("contact details: private by default on posts, owner's choice on pets", async () => {
+  const o = await user("olga"), n = await user("nina");
+  const priv = (await call("POST", "/api/posts", { type: "lost", petName: "Pip", contact: { phone: "650-555-0101", email: "olga@example.com", public: false } }, o.token)).body.id;
+  const pub = (await call("POST", "/api/posts", { type: "lost", petName: "Pop", contact: { phone: "650-555-0102", public: true } }, o.token)).body.id;
+  const seen = (await call("GET", "/api/posts", null, n.token)).body;
+  const a = seen.find((p) => p.id === priv), b = seen.find((p) => p.id === pub);
+  assert.equal(a.contact.phone, undefined, "number hidden from neighbours");
+  assert.equal(a.contact.hasPhone, true);
+  assert.equal(b.contact.phone, "650-555-0102", "shown when the owner chose to");
+  assert.equal((await call("GET", "/api/posts/" + priv, null, n.token)).body.contact.phone, undefined);
+  assert.equal((await call("GET", "/api/posts/" + priv, null, o.token)).body.contact.phone, "650-555-0101", "author still sees it");
+  const pet = (await call("POST", "/api/pets", { name: "Pip", contact: { phone: "650-555-0101", email: "olga@example.com", showPhone: false, showEmail: true } }, o.token)).body.id;
+  const pp = (await call("GET", "/api/pets/" + pet)).body.contact;
+  assert.equal(pp.phone, "");
+  assert.equal(pp.email, "olga@example.com");
+});
+
+test("blocking drops messages; scam-like messages are flagged", async () => {
+  const o = await user("olga"), m = await user("mallory"), n = await user("nina");
+  await call("PATCH", "/api/profiles/" + o.uid, { blocked: [m.uid] }, o.token);
+  assert.equal((await call("POST", "/api/notifications", { to: o.uid, kind: "message", title: "hi", body: "hello" }, m.token)).body.id, "blocked");
+  await call("POST", "/api/notifications", { to: o.uid, kind: "message", title: "Found your dog", body: "Send a $100 deposit by Zelle first" }, n.token);
+  const notes = (await call("GET", "/api/notifications", null, o.token)).body;
+  assert.equal(notes.some((x) => x.from === m.uid), false);
+  assert.equal(notes.find((x) => /Zelle/.test(x.body)).scamRisk, true);
+  assert.deepEqual((await call("GET", "/api/profiles", null, o.token)).body.find((p) => p.id === o.uid).blocked, [m.uid]);
+});
+
+test("browser push: subscribe, deliver, forget dead subscriptions", async () => {
+  const wp = require("web-push");
+  const sent = [];
+  const orig = wp.sendNotification;
+  wp.sendNotification = async (sub, payload) => { sent.push({ sub, payload: JSON.parse(payload) }); if (/dead/.test(sub.endpoint)) { const e = new Error("gone"); e.statusCode = 410; throw e; } return {}; };
+  try {
+    assert.match((await call("GET", "/config.js")).text, /"vapidKey":"[A-Za-z0-9_-]{40,}"/);
+    const p = await user("pia"), q = await user("quinn");
+    const keys = { p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U", auth: "tBHItJI5svbpez7KI4CCXg" };
+    assert.equal((await call("POST", "/api/push", { subscription: { endpoint: "http://insecure", keys } }, p.token)).status, 400);
+    assert.equal((await call("POST", "/api/push", { subscription: { endpoint: "https://push.example/live", keys } }, p.token)).status, 201);
+    assert.equal((await call("POST", "/api/push", { subscription: { endpoint: "https://push.example/dead", keys } }, p.token)).status, 201);
+    await call("POST", "/api/notifications", { to: p.uid, kind: "message", title: "Saw your cat", body: "Near the library" }, q.token);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(sent.filter((x) => x.payload.title === "Saw your cat").length, 2);
+    const { db } = require("./server.js");
+    assert.equal(Object.values(db.pushsubs).some((x) => /dead/.test(x.sub.endpoint)), false, "dead subscription removed");
+  } finally { wp.sendNotification = orig; }
+});
+
+test("posting needs a confirmed e-mail once MAIL_FROM is set", async () => {
+  process.env.MAIL_FROM = "alerts@example.com";
+  try {
+    const r = await user("rita");
+    const res = await call("POST", "/api/posts", { type: "general", text: "hi" }, r.token);
+    assert.equal(res.status, 403);
+    assert.equal(res.body.code, "verify");
+    const vt = /#verify-(\S+)/.exec(lastMail("rita@example.com").text)[1];
+    await call("POST", "/api/auth/verify", { token: vt });
+    assert.equal((await call("POST", "/api/posts", { type: "general", text: "hi" }, r.token)).status, 201);
+  } finally { delete process.env.MAIL_FROM; }
+});
+
+test("photo-matching failures e-mail the admins", async () => {
+  process.env.ANTHROPIC_API_KEY = "test-key";
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, o) => (String(u).includes("api.anthropic.com") ? new Response(JSON.stringify({ error: { message: "Your credit balance is too low" } }), { status: 400 }) : realFetch(u, o));
+  try {
+    const r = await call("POST", "/api/ai", { prompt: "You compare animal photos for a lost-and-found pet service. Image 1 is a dog.", images: [] }, (await user("sam")).token);
+    assert.equal(r.status, 502);
+    assert.match(lastMail("mod@example.com").subject, /photo matching is failing/);
+    assert.match(lastMail("mod@example.com").text, /credit balance is too low/);
+  } finally { globalThis.fetch = realFetch; delete process.env.ANTHROPIC_API_KEY; }
+});

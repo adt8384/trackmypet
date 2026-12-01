@@ -367,6 +367,18 @@ div.poster-photo{display:grid;place-items:center}
 .pinmap{height:240px;border-radius:12px;overflow:hidden;z-index:0}
 @media(max-width:760px){.bigmap{height:62vh}}
 
+/* Premium: coming soon */
+.soon{border:2px dashed light-dark(#9db8e8,#3b5c93);background:light-dark(#f6f9ff,var(--card))}
+.tag.soon-tag{background:light-dark(#e6efff,#1d3050);color:light-dark(#1f56c4,#9cc0ff);font-weight:800}
+.perks{list-style:none;margin:2px 0 4px;padding:0;display:flex;flex-direction:column;gap:9px}
+.perks li{display:flex;gap:10px;align-items:flex-start}
+.perks .ico{width:18px;height:18px;margin-top:2px;color:#1f6feb;flex:none}
+.perks span{display:flex;flex-direction:column;gap:1px;line-height:1.3}
+.perks b{font-size:14px}.perks small{font-size:12.5px;color:var(--muted)}
+.scamtip{display:flex;gap:8px;align-items:flex-start}
+.scamtip .ico{flex:none;margin-top:2px}
+.banner.bad{background:var(--red-bg);color:light-dark(#9b1416,#ffb3ad);border:1px solid light-dark(#f4b7b7,#5a2222)}
+
 /* Share sheet */
 .ctarow{flex-wrap:wrap;gap:8px}
 .sharegrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
