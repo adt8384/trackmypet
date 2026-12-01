@@ -20,7 +20,7 @@
  *   SEED_DEMO=0         don't load the sample neighbourhood into an empty database
  *   DEMO_PASSWORD       password of the sample account maya.demo@example.com (default trackmypet-demo)
  *   ANTHROPIC_API_KEY, ANTHROPIC_MODEL (default claude-sonnet-5-5)
- *   SENDGRID_API_KEY, MAIL_FROM
+ *   RESEND_API_KEY or SENDGRID_API_KEY, MAIL_FROM
  *   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM
  *   TAG_SECRET          (HMAC key the tags sign their pings with)
  *   STRIPE_PAYMENT_LINK, STRIPE_WEBHOOK_SECRET
@@ -46,7 +46,7 @@ const COLLECTIONS = ["pets", "posts", "notifications", "profiles", "tags"];
 const MAX_BODY = 4 * 1024 * 1024;
 const env = process.env;
 // Forgive the usual copy-paste slips in secrets: surrounding spaces, line breaks, quotes, "KEY=" prefixes.
-for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"]) {
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "RESEND_API_KEY", "SENDGRID_API_KEY", "MAIL_FROM", "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM"]) {
   if (env[k]) env[k] = env[k].trim().replace(/^[A-Z_]+=/, "").replace(/^["']|["']$/g, "").trim();
 }
 
@@ -182,7 +182,17 @@ const ready = init();
 
 /* ----------------------------------------------------------------- messaging */
 async function sendEmail(to, subject, text) {
-  if (!env.SENDGRID_API_KEY || !to) return log("email (not configured)", to, subject);
+  if (!to) return;
+  if (env.RESEND_API_KEY) {  // Resend: free for 3,000 e-mails/month
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: env.MAIL_FROM ? `TrackMyPet <${env.MAIL_FROM}>` : "TrackMyPet <onboarding@resend.dev>", to: [to], subject, text }),
+    });
+    if (!r.ok) log("resend error", r.status, await r.text());
+    return;
+  }
+  if (!env.SENDGRID_API_KEY) return log("email (not configured)", to, subject);
   const r = await fetch("https://api.sendgrid.com/v3/mail/send", {
     method: "POST",
     headers: { Authorization: "Bearer " + env.SENDGRID_API_KEY, "Content-Type": "application/json" },
@@ -190,13 +200,21 @@ async function sendEmail(to, subject, text) {
   });
   if (!r.ok) log("sendgrid error", r.status, await r.text());
 }
+// Twilio needs E.164 (+16505550199); people type "(650) 555-0199". Assumes US/Canada when no country code.
+function e164(phone) {
+  const raw = String(phone || "").trim(), d = raw.replace(/\D/g, "");
+  if (raw.startsWith("+")) return "+" + d;
+  if (d.length === 10) return "+1" + d;
+  if (d.length === 11 && d[0] === "1") return "+" + d;
+  return d ? "+" + d : "";
+}
 async function sendSms(to, text) {
   if (!env.TWILIO_ACCOUNT_SID || !to) return log("sms (not configured)", to, text.slice(0, 60));
   const auth = Buffer.from(env.TWILIO_ACCOUNT_SID + ":" + env.TWILIO_AUTH_TOKEN).toString("base64");
   const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`, {
     method: "POST",
     headers: { Authorization: "Basic " + auth, "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ To: to, From: env.TWILIO_FROM, Body: text.slice(0, 1500) }),
+    body: new URLSearchParams({ To: e164(to), From: e164(env.TWILIO_FROM), Body: text.slice(0, 1500) }),
   });
   if (!r.ok) log("twilio error", r.status, await r.text());
 }

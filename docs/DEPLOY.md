@@ -65,7 +65,8 @@ Mount the volume at `/app/data` (or set `DATA_FILE`). The `Dockerfile` in the re
 |---|---|
 | `PUBLIC_URL` | Your site's URL — used in QR codes, flyers and SMS links |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | Photo matching (`/api/ai`) |
-| `TWILIO_*`, `SENDGRID_API_KEY`, `MAIL_FROM` | Real text and e-mail alerts |
+| `RESEND_API_KEY` (or `SENDGRID_API_KEY`), `MAIL_FROM` | E-mail alerts. Resend is free for 3,000/month; `MAIL_FROM` must be on a domain you verified there |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Text alerts. US numbers need A2P 10DLC or toll-free verification before carriers deliver |
 | `TAG_SECRET` | HMAC key that verifies Live Tag pings |
 | `STRIPE_PAYMENT_LINK`, `STRIPE_WEBHOOK_SECRET` | Premium checkout; the webhook (`/api/stripe/webhook`, event `checkout.session.completed`) switches the plan on |
 
