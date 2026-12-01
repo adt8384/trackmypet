@@ -154,5 +154,56 @@
     return doc.output("blob");
   }
 
-  window.PrintKit = { qrSvg, qrPng, flyerPdf, tagSheetPdf };
+
+  /* Batch of pre-printed tags, actual size: 30 mm discs, QR (with a standard 4-module white border) + tag ID.
+     rows = [{ id, url }]. PDF for printing at home / sticker sheets; SVG (mm units, vector) for print shops and engravers. */
+  const MM = 72 / 25.4; // points per mm
+  async function batchSheetPdf(rows, title) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: "pt", format: "letter" });
+    const D = 30 * MM, cols = 5, rowsPer = 6, gapX = (612 - cols * D) / (cols + 1), top = 58, gapY = 12 * MM / 2 + 6;
+    rows.forEach((r, i) => {
+      const k = i % (cols * rowsPer);
+      if (i && k === 0) doc.addPage();
+      if (k === 0) {
+        doc.setFont("helvetica", "bold"); doc.setFontSize(11);
+        doc.text(`${title || "TrackMyPet tags"}: ${rows.length} tags, page ${Math.floor(i / (cols * rowsPer)) + 1}. Print at 100% (actual size): each circle is 30 mm.`, 36, 34);
+        doc.setFont("helvetica", "normal"); doc.setFontSize(8.5);
+        doc.text("Scan a few with a phone before printing them all. Grey circle = cut line.", 36, 46);
+      }
+      const c = k % cols, rr = Math.floor(k / cols);
+      const x = gapX + c * (D + gapX), y = top + rr * (D + gapY), cx = x + D / 2;
+      doc.setDrawColor(190); doc.setLineWidth(0.5); doc.circle(cx, y + D / 2, D / 2);
+      doc.setFillColor(150); doc.circle(cx, y + 2.6 * MM, 1.1 * MM, "S");
+      const q = 17 * MM;
+      doc.addImage(qrPng(r.url, 400, 4), "PNG", cx - q / 2, y + 4.6 * MM, q, q);
+      doc.setFont("helvetica", "bold"); doc.setFontSize(6.2); doc.setTextColor(20);
+      doc.text(r.id, cx, y + 24.2 * MM, { align: "center" });
+      doc.setFont("helvetica", "normal"); doc.setFontSize(5.2);
+      doc.text("SCAN IF FOUND", cx, y + 26.6 * MM, { align: "center" });
+    });
+    return doc.output("blob");
+  }
+  function qrPath(text, x0, y0, size, q = 4) {
+    const m = qrMatrix(text), n = m.length, s = n + q * 2, u = size / s;
+    let d = "";
+    m.forEach((row, r) => row.forEach((on, c) => { if (on) d += `M${(x0 + (c + q) * u).toFixed(3)} ${(y0 + (r + q) * u).toFixed(3)}h${u.toFixed(3)}v${u.toFixed(3)}h${(-u).toFixed(3)}z`; }));
+    return d;
+  }
+  function batchSheetSvg(rows) {
+    const D = 30, gap = 6, cols = 10, n = rows.length, rowsN = Math.ceil(n / cols);
+    const W = cols * (D + gap) + gap, H = rowsN * (D + gap) + gap;
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    const parts = rows.map((r, i) => {
+      const x = gap + (i % cols) * (D + gap), y = gap + Math.floor(i / cols) * (D + gap), cx = x + D / 2;
+      return `<g id="${esc(r.id)}"><circle cx="${cx}" cy="${y + D / 2}" r="${D / 2 - 0.05}" fill="none" stroke="#ff0000" stroke-width="0.1"/>`
+        + `<circle cx="${cx}" cy="${y + 2.6}" r="1.1" fill="none" stroke="#ff0000" stroke-width="0.1"/>`
+        + `<rect x="${cx - 8.5}" y="${y + 4.6}" width="17" height="17" fill="#fff"/><path d="${qrPath(r.url, cx - 8.5, y + 4.6, 17)}" fill="#000"/>`
+        + `<text x="${cx}" y="${y + 24.4}" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="2.2" text-anchor="middle">${esc(r.id)}</text>`
+        + `<text x="${cx}" y="${y + 26.9}" font-family="Arial, Helvetica, sans-serif" font-size="1.8" text-anchor="middle">SCAN IF FOUND</text></g>`;
+    }).join("");
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}"><desc>TrackMyPet tags, 1:1 in mm. Black = print/engrave, red hairline = cut line (do not print). Each group id is the tag ID.</desc>${parts}</svg>`;
+  }
+
+  window.PrintKit = { qrSvg, qrPng, flyerPdf, tagSheetPdf, batchSheetPdf, batchSheetSvg };
 })();

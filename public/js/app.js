@@ -1451,7 +1451,7 @@ function profileBase() {
   if (S.P.auth && !S.me) { routes.feed(); openAuth("login"); return; }
   const p = myProfile() || {};
   $("#view").innerHTML = `<div class="stack"><div class="row between"><h1>Profile &amp; settings</h1>${S.P.auth ? `<a class="btn sm" href="#logout">Log out</a>` : ""}</div>${S.email ? `<p class="small muted" style="margin:0">Signed in as ${esc(S.email)}</p>` : ""}
-    ${S.P.mode === "server" ? `<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="#testing">${ico("hand")} Help test</a><a class="btn sm" href="#feedback">${ico("chat")} Send feedback</a>${S.isAdmin ? `<a class="btn sm" href="#admin">${ico("flag")} Review reports</a>` : ""}</div><div id="pushCard"></div><div id="blockCard"></div>` : ""}
+    ${S.P.mode === "server" ? `<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="#testing">${ico("hand")} Help test</a><a class="btn sm" href="#feedback">${ico("chat")} Send feedback</a>${S.isAdmin ? `<a class="btn sm" href="#admin">${ico("flag")} Admin</a>` : ""}</div><div id="pushCard"></div><div id="blockCard"></div>` : ""}
     <div class="card pad">${profileFormHtml(p)}</div>
     <div class="card pad stack-sm"><div class="row between"><h3>Membership</h3>${isPremium() ? `<span class="tag premium">Premium</span>` : `<span class="tag general">Free</span>`}</div><a class="btn sm" href="#plans">Manage plan</a></div>
     <div class="card pad stack-sm"><h3>Install on your phone</h3><p class="small muted" style="margin:0"><b>iPhone:</b> open TrackMyPet in Safari → Share → Add to Home Screen. <b>Android:</b> open in Chrome → ⋮ menu → Install app. It opens full-screen like a native app.</p></div>
@@ -1900,9 +1900,10 @@ function reportForm(p) {
 /* ------------------------------------------------------------------ admin review */
 routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
-  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>QR tag batches</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make new tag IDs for pre-printed QR tags. Send the spreadsheet to the printer: each row is one tag's ID (print it small under the QR) and the web address to put in its QR code. Whoever scans a new tag first is asked to link it to their pet.</p>
-    <form id="tbf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="min-width:110px"><label class="lbl" for="tb1">How many</label><input class="in" id="tb1" name="count" type="number" min="1" max="2000" value="100" required></div><div class="field" style="flex:1;min-width:180px"><label class="lbl" for="tb2">Label (for you)</label><input class="in" id="tb2" name="label" placeholder="e.g. Farmers market, Dec"></div><button class="btn primary">Make batch + download</button></form>
+  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Admin</h1><p class="muted" style="margin:0">Pre-printed QR tags, reported posts, the Premium waitlist and tester feedback.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><h2>Pre-printed QR tags</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make a batch of new tag IDs, then download it as a <b>print sheet (PDF)</b> to print yourself (actual size, 30 mm circles), as <b>QR images (SVG)</b> for a print shop or engraver, or as a <b>spreadsheet</b> for printers who make the QR codes themselves. Whoever scans a new tag first is asked to link it to their pet.</p>
+    <form id="tbf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="min-width:110px"><label class="lbl" for="tb1">How many</label><input class="in" id="tb1" name="count" type="number" min="1" max="2000" value="100" required></div><div class="field" style="flex:1;min-width:180px"><label class="lbl" for="tb2">Label (for you)</label><input class="in" id="tb2" name="label" placeholder="e.g. Farmers market, Dec"></div><button class="btn primary">Make batch</button></form>
     <div id="tbList" class="stack-sm"></div></div>
+    <h2>Reported posts</h2><p class="small muted" style="margin:-6px 0 0">A post is hidden automatically after 3 reports.</p><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div>
     <h2>Premium waitlist</h2><div id="admW" class="card pad"></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
   $("#admBackup").onclick = async () => {
     try { const data = await S.P.admin.backup(); await S.P.download("trackmypet-backup-" + new Date().toISOString().slice(0, 10) + ".json", new Blob([JSON.stringify(data)], { type: "application/json" })); }
@@ -1918,12 +1919,17 @@ routes.admin = async function () {
   const saveCsv = (name, csv) => S.P.download(name, new Blob([csv], { type: "text/csv" }));
   const drawBatches = async () => {
     const bs = await S.P.admin.tagBatches().catch(() => []);
-    $("#tbList").innerHTML = bs.length ? bs.map((b) => `<div class="row between" style="gap:8px;flex-wrap:wrap"><span><b>${esc(b.label)}</b> <span class="small muted">· ${b.count} tags · ${b.claimed} linked · ${timeAgo(b.at)}</span></span><button class="btn sm" data-csv="${esc(b.batch)}" data-label="${esc(b.label)}">Download spreadsheet</button></div>`).join("") : `<span class="small muted">No batches yet.</span>`;
-    $$("[data-csv]").forEach((x) => (x.onclick = async () => { try { await saveCsv(`trackmypet-tags-${x.dataset.label.replace(/[^A-Za-z0-9-]+/g, "-")}.csv`, await S.P.admin.tagBatchCsv(x.dataset.csv)); } catch (e) { toast(e.message || "Couldn't download"); } }));
+    $("#tbList").innerHTML = bs.length ? bs.map((b) => `<div class="batchrow"><span><b>${esc(b.label)}</b> <span class="small muted">· ${b.count} tags · ${b.claimed} linked · ${timeAgo(b.at)}</span></span>
+      <span class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm primary" data-bpdf="${esc(b.batch)}" data-label="${esc(b.label)}">${ico("print")} Print sheet (PDF)</button><button class="btn sm" data-bsvg="${esc(b.batch)}" data-label="${esc(b.label)}">QR images for print shop (SVG)</button><button class="btn sm" data-csv="${esc(b.batch)}" data-label="${esc(b.label)}">Spreadsheet (CSV)</button></span></div>`).join("") : `<span class="small muted">No batches yet.</span>`;
+    const fname = (x, ext) => `trackmypet-tags-${x.dataset.label.replace(/[^A-Za-z0-9-]+/g, "-")}.${ext}`;
+    const rowsOf = async (batch) => String(await S.P.admin.tagBatchCsv(batch)).trim().split("\n").slice(1).map((l) => { const [id, url] = l.split(","); return { id, url }; });
+    $$("[data-csv]").forEach((x) => (x.onclick = async () => { try { await saveCsv(fname(x, "csv"), await S.P.admin.tagBatchCsv(x.dataset.csv)); } catch (e) { toast(e.message || "Couldn't download"); } }));
+    $$("[data-bpdf]").forEach((x) => (x.onclick = async () => { try { toast("Making the print sheet…"); await S.P.download(fname(x, "pdf"), await PrintKit.batchSheetPdf(await rowsOf(x.dataset.bpdf), x.dataset.label)); } catch (e) { console.error(e); toast(e.message || "Couldn't make the PDF"); } }));
+    $$("[data-bsvg]").forEach((x) => (x.onclick = async () => { try { await S.P.download(fname(x, "svg"), new Blob([PrintKit.batchSheetSvg(await rowsOf(x.dataset.bsvg))], { type: "image/svg+xml" })); } catch (e) { toast(e.message || "Couldn't make the file"); } }));
   };
   $("#tbf").addEventListener("submit", async (e) => {
     e.preventDefault(); const d = formData(e.target), btn = e.target.querySelector("button"); btn.disabled = true;
-    try { const csv = await S.P.admin.tagBatch(+d.count, d.label); await saveCsv(`trackmypet-tags-${(d.label || "batch").replace(/[^A-Za-z0-9-]+/g, "-")}.csv`, csv); toast(`Made ${d.count} tag IDs`); drawBatches(); }
+    try { await S.P.admin.tagBatch(+d.count, d.label); toast(`Made ${d.count} tag IDs. Download them below.`); e.target.reset(); await drawBatches(); }
     catch (ex) { toast(ex.message || "Couldn't make the batch"); }
     btn.disabled = false;
   });
