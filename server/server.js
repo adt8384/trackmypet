@@ -17,6 +17,7 @@
  *   PORT, PUBLIC_URL
  *   DATABASE_URL        Postgres connection string (Neon, Render Postgres, Supabase…). Without it data goes to DATA_FILE (JSON).
  *   DATA_FILE           JSON database file when DATABASE_URL is not set (default data/db.json)
+ *   PREMIUM_LIVE=1      sell Premium (default: shown as "coming soon" with a waitlist)
  *   BACKUPS=0           no daily JSON snapshots (default: on, kept in BACKUP_DIR, last 7)
  *   GEOCODE=0           no address look-ups for the map
  *   SEED_DEMO=0         no sample neighbourhood (removes it if it was loaded earlier)
@@ -640,6 +641,10 @@ async function api(req, res, parts, url) {
     const g = await geocode(url.searchParams.get("q"));
     return g ? send(res, 200, g) : send(res, 404, { error: "Couldn't find that place — drop the pin by hand." });
   }
+  if (coll === "admin" && id === "waitlist" && req.method === "GET") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    return send(res, 200, Object.entries(db.profiles).filter(([, p]) => p.premiumWaitlist).map(([u, p]) => ({ name: p.displayName || "", email: (accountByUid(u) || [""])[0] || p.email || "", neighborhood: p.neighborhood || "", at: p.premiumWaitlist })).sort((a, b) => b.at - a.at));
+  }
   if (coll === "admin" && id === "backup" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
     return send(res, 200, JSON.stringify(backupSnapshot()), { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="trackmypet-backup-${new Date().toISOString().slice(0, 10)}.json"` });
@@ -712,7 +717,7 @@ async function api(req, res, parts, url) {
     if (req.method === "GET") {
       let rows = list(coll);
       if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
-      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
+      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
       if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : Object.assign({}, p, { microchip: undefined })));
       if (coll === "posts") rows = rows.filter((p) => !p.hidden || p.authorId === uid || (uid && isAdmin(uid))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 300);
       return send(res, 200, rows);
@@ -770,7 +775,7 @@ async function api(req, res, parts, url) {
 
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
-    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
+    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "", premiumLive: env.PREMIUM_LIVE === "1" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
   }
   let file = path.normalize(path.join(ROOT, decodeURIComponent(pathname === "/" ? "/index.html" : pathname)));
   if (!file.startsWith(ROOT)) return send(res, 403, "forbidden");

@@ -168,6 +168,7 @@
         act: (postId, action) => req("POST", "/api/reports/" + encodeURIComponent(postId), { action }),
         feedback: () => req("GET", "/api/feedback"),
         backup: () => req("GET", "/api/admin/backup"),
+        waitlist: () => req("GET", "/api/admin/waitlist"),
       },
       guestNotify: async (data) => { await req("POST", "/api/notifications", data); },
       tagKey: (id) => req("GET", "/api/tags/" + encodeURIComponent(id) + "/key"),

@@ -238,3 +238,13 @@ test("backups: admin download and daily snapshots (last 7 kept)", async () => {
   assert.equal(files.length, 7);
   assert.ok(files.includes("trackmypet-" + new Date().toISOString().slice(0, 10) + ".json"));
 });
+
+test("Premium is 'coming soon' by default, with an admin-only waitlist", async () => {
+  assert.match((await call("GET", "/config.js")).text, /"premiumLive":false/);
+  const w = await user("wendy");
+  assert.equal((await call("PATCH", "/api/profiles/" + w.uid, { premiumWaitlist: Date.now() }, w.token)).status, 200);
+  const mine = (await call("GET", "/api/profiles", null, w.token)).body.find((p) => p.id === w.uid);
+  assert.ok(mine.premiumWaitlist, "own profile shows the waitlist flag");
+  assert.equal((await call("GET", "/api/admin/waitlist", null, w.token)).status, 403);
+  assert.ok((await call("GET", "/api/admin/waitlist", null, (await user("mod")).token)).body.some((x) => x.email === "wendy@example.com"));
+});

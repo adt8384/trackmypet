@@ -1,4 +1,5 @@
 """End-to-end smoke test of the PWA against a local server (python3 scripts/e2e.py BASE_URL OUTDIR)."""
+# Note: start the server with PREMIUM_LIVE=1 for this script (it walks through the Premium upgrade + live tag simulator).
 import sys, os, time
 from playwright.sync_api import sync_playwright
 

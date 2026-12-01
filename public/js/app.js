@@ -5,6 +5,7 @@ const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const now = () => Date.now();
 const CFG = window.TMP_CONFIG || {};
+const PREMIUM_LIVE = CFG.premiumLive === true; // PREMIUM_LIVE=1 on the server turns on sign-ups; until then Premium shows as "coming soon"
 const FREE_PET_LIMIT = 3;
 const MATCH_THRESHOLD = 90;
 const PRICE = { monthly: 7.99, yearly: 79, tagMonthly: 29, idTag: 9.99 };
@@ -31,6 +32,35 @@ function initials(n) { return (String(n || "?").trim().split(/\s+/).map((w) => w
 function avatar(id, name, size) { return `<span class="avatar" style="background:${colorFor(id)}${size ? `;width:${size}px;height:${size}px` : ""}">${esc(initials(name))}</span>`; }
 function nameOf(id) { const p = S.profiles[id]; return (p && p.displayName) || "Neighbour"; }
 function myProfile() { return S.profiles[S.me] || null; }
+const PREMIUM_PERKS = [
+  ["pin", "Live GPS location", "See where your pet is right now, on a map, from anywhere."],
+  ["eye", "Safe-zone alerts", "Know the moment your pet leaves home or the yard."],
+  ["flag", "Lost Mode", "Updates every 10 seconds and a live link to share with helpers."],
+  ["chat", "Text & e-mail alerts for family", "Up to 3 family members get every alert too."],
+  ["share", "Wider lost-pet alerts", "Your alert also reaches neighbouring areas."],
+  ["heart", "Unlimited pets + Live Tag included", "The GPS Live Tag comes free with the yearly plan."],
+];
+function onWaitlist() { const p = myProfile(); return !!(p && p.premiumWaitlist); }
+function waitlistButton(cls) {
+  return onWaitlist() ? `<span class="btn ${cls || ""}" aria-disabled="true">${ico("heart")} You're on the list</span>` : `<button type="button" class="btn primary ${cls || ""}" data-waitlist>Tell me when it's ready</button>`;
+}
+function comingSoonTile() {
+  return `<div class="card pad stack-sm soon">
+    <div class="row between"><h3>Premium</h3><span class="tag soon-tag">Coming soon</span></div>
+    <p class="small" style="margin:0">Everything that helps find a lost pet stays free. Premium adds:</p>
+    <ul class="perks">${PREMIUM_PERKS.map(([i, t, d]) => `<li>${ico(i)}<span><b>${esc(t)}</b><small>${esc(d)}</small></span></li>`).join("")}</ul>
+    ${waitlistButton("sm")}
+  </div>`;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-waitlist]"); if (!b) return;
+  if (needAccount("Create a free account so we can tell you when Premium launches.")) return;
+  b.disabled = true;
+  const ok = await guard(() => S.P.update("profiles", S.me, { premiumWaitlist: now() }), "You're on the list. We'll e-mail you when Premium launches.");
+  if (!ok) { b.disabled = false; return; }
+  const me = myProfile(); if (me) me.premiumWaitlist = now();
+  $$("[data-waitlist]").forEach((x) => (x.outerHTML = waitlistButton(x.classList.contains("sm") ? "sm" : "")));
+});
 function isPremium() { const p = myProfile(); return !!p && p.plan === "premium"; }
 function petById(id) { return S.pets.find((p) => p.id === id); }
 function myPets() { return S.pets.filter((p) => p.ownerId === S.me); }
@@ -275,11 +305,11 @@ function renderRail() {
     <h3>Lost near ${esc((me && me.neighborhood) || "you")}</h3>
     ${near.length ? near.map((p) => { const pet = petById(p.petId) || {}; return `<a href="#post-${esc(p.id)}" class="row" style="text-decoration:none;color:inherit;flex-wrap:nowrap">${photoOrPh((pet.photos || [])[0] || p.photo, "", "").replace('class="', 'style="width:52px;height:52px;border-radius:10px;object-fit:cover;flex:none" class="')}<span><b>${esc(p.petName || pet.name || "Pet")}</b><br><span class="small muted">${esc(p.where || p.neighborhood || "")} · ${timeAgo(p.createdAt)}</span></span></a>`; }).join("") : `<p class="small muted">No open lost-pet alerts in your area.</p>`}
   </div>
-  <div class="card pad stack-sm">
+  ${!PREMIUM_LIVE ? comingSoonTile() : `<div class="card pad stack-sm">
     <div class="row between"><h3>Your plan</h3>${isPremium() ? `<span class="tag premium">Premium</span>` : `<span class="tag general">Free</span>`}</div>
     <p class="small muted">${isPremium() ? "Live GPS tag, safe-zone alerts and lost mode are on." : "Add a live GPS collar tag and safe-zone alerts with Premium."}</p>
     ${isPremium() ? `<a class="btn sm" href="#tags">Open live tags</a>` : `<a class="btn primary sm" href="#plans">See Premium — $${PRICE.monthly}/mo</a>`}
-  </div>
+  </div>`}
   <div class="card pad stack-sm">
     <h3>Community</h3>
     <div class="grid2"><div class="stat"><b>${S.pets.length}</b><span>pets registered</span></div><div class="stat"><b>${reunited}</b><span>reunited</span></div></div>
@@ -575,11 +605,11 @@ routes.pets = function () {
   const mine = myPets();
   $("#view").innerHTML = `<div class="stack">
     <div class="row between"><h1>My pets</h1><button class="btn primary" id="addPet">+ Add a pet</button></div>
-    ${!isPremium() ? `<p class="small muted">Free plan: up to ${FREE_PET_LIMIT} pet profiles. <a href="#plans">Premium</a> is unlimited.</p>` : ""}
+    ${PREMIUM_LIVE && !isPremium() ? `<p class="small muted">Free plan: up to ${FREE_PET_LIMIT} pet profiles. <a href="#plans">Premium</a> is unlimited.</p>` : ""}
     ${mine.length ? `<div class="petgrid">${mine.map((p) => `<a class="card petcard" href="#pet-${esc(p.id)}">${photoOrPh((p.photos || [])[0], "", p.name)}<div class="meta"><div class="row between"><b>${esc(p.name)}</b><span class="tag ${p.status === "lost" ? "lost" : "home"}">${p.status === "lost" ? "Lost" : "Home"}</span></div><div class="small muted">${esc([p.breed, p.species].filter(Boolean).join(" · "))}</div>${p.tagId ? `<div class="small" style="color:var(--teal);font-weight:700">Live tag linked</div>` : ""}</div></a>`).join("")}</div>`
       : `<div class="card empty">${speciesIcon()}<p><b>Create your pet's profile</b><br>Photos and details let neighbours and our photo matcher recognise them if they ever go missing.</p><button class="btn primary" id="addPet2">Add your first pet</button></div>`}
   </div>`;
-  const add = () => { if (!isPremium() && mine.length >= FREE_PET_LIMIT) { toast(`Free plan holds ${FREE_PET_LIMIT} pets — upgrade for more`); location.hash = "#plans"; return; } petForm(); };
+  const add = () => { if (PREMIUM_LIVE && !isPremium() && mine.length >= FREE_PET_LIMIT) { toast(`Free plan holds ${FREE_PET_LIMIT} pets — upgrade for more`); location.hash = "#plans"; return; } petForm(); };
   $("#addPet").onclick = add; if ($("#addPet2")) $("#addPet2").onclick = add;
 };
 
@@ -1007,7 +1037,7 @@ routes.tags = function () {
         ${tagIllustration()}
         <h2>See where your pet is, live</h2>
         <p style="margin:0">The TrackMyPet Live Tag clips onto any collar. It reports GPS location over LTE-M, alerts you the moment your pet leaves its safe zone, and switches to 10-second updates in Lost Mode. Anyone who finds your pet can scan its QR code to alert you.</p>
-        <div class="row"><a class="btn primary" href="#plans">Get Premium — tag included with annual plan</a></div>
+        <div class="row">${PREMIUM_LIVE ? `<a class="btn primary" href="#plans">Get Premium — tag included with annual plan</a>` : `<span class="tag soon-tag">Coming soon with Premium</span>${waitlistButton()}`}</div>
       </div>
       <div class="card pad stack-sm"><div class="row between"><h3>Engraved ID tag</h3><button class="btn sm primary" id="actId">Activate an ID tag</button></div>
         <p class="small muted" style="margin:0">Got a TrackMyPet ID tag? Enter the ID engraved on the back (TMP-XXXX-XXXX) and choose your pet. Every scan alerts you.</p>
@@ -1179,17 +1209,17 @@ function tagIllustration() {
 routes.plans = function () {
   const prem = isPremium();
   $("#view").innerHTML = `<div class="stack-lg">
-    <div class="stack-sm"><h1>Membership</h1><p class="muted" style="margin:0">Everything that helps a neighbourhood find a lost pet is free. Premium adds the live GPS tag.</p></div>
+    <div class="stack-sm"><h1>Membership</h1><p class="muted" style="margin:0">Everything that helps a neighbourhood find a lost pet is free. ${PREMIUM_LIVE ? "Premium adds the live GPS tag." : "Premium, with the live GPS tag, is coming soon."}</p></div>
     <div class="plans">
       <div class="card plan"><div><h2>Free</h2><div class="price">$0</div></div>
-        <ul class="ticks"><li>Up to ${FREE_PET_LIMIT} pet profiles with photos</li><li>Lost &amp; found alerts to your neighbourhood</li><li>AI photo matching — top 3 owners alerted at ${MATCH_THRESHOLD}%+</li><li>Printable LOST flyer with QR code</li><li>Print-your-own QR collar tags</li><li>Sightings, comments, e-mail &amp; text contact</li><li class="no">Live GPS location</li><li class="no">Safe-zone &amp; Lost Mode alerts</li></ul>
-        ${prem ? `<button class="btn" id="toFree">Switch to Free</button>` : `<span class="btn" aria-disabled="true">Current plan</span>`}
+        <ul class="ticks"><li>${PREMIUM_LIVE ? `Up to ${FREE_PET_LIMIT} pet profiles` : "Pet profiles"} with photos</li><li>Lost &amp; found alerts to your neighbourhood</li><li>AI photo matching — top 3 owners alerted at ${MATCH_THRESHOLD}%+</li><li>Printable LOST flyer with QR code</li><li>Print-your-own QR collar tags</li><li>Sightings, comments, e-mail &amp; text contact</li><li class="no">Live GPS location</li><li class="no">Safe-zone &amp; Lost Mode alerts</li></ul>
+        ${prem && PREMIUM_LIVE ? `<button class="btn" id="toFree">Switch to Free</button>` : `<span class="btn" aria-disabled="true">Current plan</span>`}
       </div>
-      <div class="card plan best"><div class="row between"><h2>Premium</h2><span class="tag premium">Tag included yearly</span></div>
-        <div class="price">$${PRICE.monthly}<small> / month</small></div>
+      <div class="card plan best"><div class="row between"><h2>Premium</h2>${PREMIUM_LIVE ? `<span class="tag premium">Tag included yearly</span>` : `<span class="tag soon-tag">Coming soon</span>`}</div>
+        <div class="price">${PREMIUM_LIVE ? "" : `<small>planned </small>`}$${PRICE.monthly}<small> / month</small></div>
         <div class="small muted">or <b>$${PRICE.yearly}/year</b> with the Live Tag free · monthly plan: tag $${PRICE.tagMonthly}</div>
         <ul class="ticks"><li>Everything in Free, unlimited pets</li><li>TrackMyPet Live Tag (GPS + LTE-M, QR + NFC)</li><li>Live map &amp; 30-day location history</li><li>Safe-zone alerts when your pet leaves home</li><li>Lost Mode: 10-second updates, shareable live link</li><li>Alerts by SMS &amp; e-mail to up to 3 family members</li><li>Lost alerts boosted to neighbouring areas</li><li>Free tag replacement once a year</li></ul>
-        ${prem ? `<span class="btn primary" aria-disabled="true">You're Premium</span>` : `<button class="btn primary" id="upY">Go Premium — $${PRICE.yearly}/year</button><button class="btn" id="upM">$${PRICE.monthly}/month + $${PRICE.tagMonthly} tag</button>`}
+        ${!PREMIUM_LIVE ? waitlistButton() : prem ? `<span class="btn primary" aria-disabled="true">You're Premium</span>` : `<button class="btn primary" id="upY">Go Premium — $${PRICE.yearly}/year</button><button class="btn" id="upM">$${PRICE.monthly}/month + $${PRICE.tagMonthly} tag</button>`}
       </div>
     </div>
     <div class="card pad stack">
@@ -1535,7 +1565,7 @@ function reportForm(p) {
 /* ------------------------------------------------------------------ admin review */
 routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
-  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
+  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>Premium waitlist</h2><div id="admW" class="card pad"></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
   $("#admBackup").onclick = async () => {
     try { const data = await S.P.admin.backup(); await S.P.download("trackmypet-backup-" + new Date().toISOString().slice(0, 10) + ".json", new Blob([JSON.stringify(data)], { type: "application/json" })); }
     catch (e) { toast(e.message || "Couldn't make the backup"); }
@@ -1547,6 +1577,8 @@ routes.admin = async function () {
       ${r.reports.map((x) => `<div class="small"><b>${esc(x.reason)}</b> ${esc(x.note || "")} <span class="muted">${timeAgo(x.at)}</span></div>`).join("") || `<div class="small muted">Hidden by the team.</div>`}
       ${r.post ? `<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="#post-${esc(r.postId)}">Open</a>${r.post.hidden ? `<button class="btn sm" data-adm="restore" data-id="${esc(r.postId)}">Restore</button>` : `<button class="btn sm" data-adm="hide" data-id="${esc(r.postId)}">Hide</button>`}<button class="btn sm red" data-adm="delete" data-id="${esc(r.postId)}">Delete</button></div>` : ""}
     </div>`).join("") : `<div class="card pad muted">Nothing reported. 🎉</div>`.replace(" 🎉", "");
+  const wl = await S.P.admin.waitlist().catch(() => []);
+  $("#admW").innerHTML = wl.length ? `<p style="margin:0 0 8px"><b>${wl.length}</b> ${wl.length === 1 ? "person wants" : "people want"} Premium.</p><div class="small" style="white-space:pre-line">${wl.map((w) => esc([w.name, w.email, w.neighborhood].filter(Boolean).join(" · "))).join("\n")}</div>` : `<span class="muted">Nobody yet. People join from the "Premium: coming soon" tile.</span>`;
   $("#admF").innerHTML = fb.length ? fb.map((f) => `<div class="card pad stack-sm"><div class="small muted">${esc(f.kind)} · ${esc(f.email || "anonymous")} · ${timeAgo(f.at)} · ${esc(f.page)}</div><div style="white-space:pre-wrap">${esc(f.text)}</div></div>`).join("") : `<div class="card pad muted">No feedback yet.</div>`;
   $$("[data-adm]").forEach((b) => (b.onclick = async () => {
     const act = b.dataset.adm;
