@@ -41,6 +41,8 @@ python3 scripts/e2e.py http://localhost:8080 /tmp/shots   # optional browser smo
 | `DATABASE_URL` | Postgres connection string (Neon, Render Postgres, Supabase…) |
 | `SUPPORT_EMAIL` | shown on privacy & support pages |
 | `ANTHROPIC_API_KEY` | photo matching |
+| `ADMIN_EMAILS` | your e-mail (comma-separate several): shows **Review reports** to review reported posts and tester feedback. Defaults to `SUPPORT_EMAIL` |
+| `SEED_DEMO` | `0` = no sample neighbourhood (also removes it if it was loaded) |
 | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | iPhone push alerts |
 | `SEED_DEMO=0`, `DEMO_PASSWORD` | control the sample data |
 

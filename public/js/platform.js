@@ -154,6 +154,18 @@
           return r;
         },
         async logout() { try { await req("POST", "/api/auth/logout"); } catch (e) { /* ignore */ } setToken(""); },
+        me: () => req("GET", "/api/auth/me"),
+        forgot: (email) => req("POST", "/api/auth/forgot", { email }),
+        async reset(token, password) { const r = await req("POST", "/api/auth/reset", { token, password }); setToken(r.token); return r; },
+        verify: (token) => req("POST", "/api/auth/verify", { token }),
+        resendVerify: () => req("POST", "/api/auth/resend-verify"),
+      },
+      report: (postId, reason, note) => req("POST", "/api/reports", { postId, reason, note }),
+      feedback: (data) => req("POST", "/api/feedback", data),
+      admin: {
+        reports: () => req("GET", "/api/reports"),
+        act: (postId, action) => req("POST", "/api/reports/" + encodeURIComponent(postId), { action }),
+        feedback: () => req("GET", "/api/feedback"),
       },
       guestNotify: async (data) => { await req("POST", "/api/notifications", data); },
       tagKey: (id) => req("GET", "/api/tags/" + encodeURIComponent(id) + "/key"),

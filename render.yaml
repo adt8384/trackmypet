@@ -26,6 +26,8 @@ services:
         generateValue: true
       - key: SUPPORT_EMAIL
         sync: false
+      - key: ADMIN_EMAILS
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: RESEND_API_KEY

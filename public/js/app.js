@@ -45,6 +45,7 @@ function petUrl(pet) {
   return (S.P.mode === "server" && CFG.publicUrl ? CFG.publicUrl.replace(/\/$/, "") + "/" : base) + "#qr-" + pet.id;
 }
 const ICONS = {
+  flag: '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   chat: '<path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/>',
   share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"/>',
@@ -321,6 +322,7 @@ function postCard(p) {
   const btn = (act, icon, label, extra) => `<button class="act ${extra || ""}" data-act="${act}" data-id="${esc(p.id)}">${ico(icon)}<span>${label}</span></button>`;
   const caption = name ? name : p.type === "found" ? `Do you know this ${esc(species)}?` : "";
   return `<article class="post kind-${esc(kind)}" id="post-${esc(p.id)}">
+    ${p.hidden ? `<div class="banner warn small" style="margin:12px 12px 0">${mine ? "This post is hidden from neighbours while it's reviewed, because people reported it." : "Hidden from neighbours (reported). Only you and the author can see it."}</div>` : ""}
     <header class="head">${avatar(p.authorId, p.authorName || nameOf(p.authorId))}<div class="who"><b>${esc(p.authorName || nameOf(p.authorId))}</b><span class="small muted">${esc(p.neighborhood || "")} · ${timeAgo(p.createdAt)}${p.sample ? " · sample" : ""}</span></div>${!photo ? flag : ""}</header>
     ${photo ? `<div class="media">${photoOrPh(photo, "photo", name || "Pet photo")}${flag}${p.type === "lost" && p.reward && !reunited ? `<span class="reward">Reward ${esc(p.reward)}</span>` : ""}${caption ? `<div class="media-cap"><span class="disp">${esc(caption)}</span>${p.type === "lost" && p.where && !reunited ? `<span>${ico("pin")} ${esc(p.where)}</span>` : ""}</div>` : ""}</div>` : ""}
     <div class="body">
@@ -337,7 +339,7 @@ function postCard(p) {
       ${p.type === "found" && mine && !reunited ? btn("reunite", "heart", "Owner found") : ""}
       ${btn("comment", "chat", "Comment" + (comments.length ? ` (${comments.length})` : ""))}
       ${btn("share", "share", "Share")}
-      ${mine ? btn("delpost", "trash", "Delete", "end") : ""}
+      ${mine ? btn("delpost", "trash", "Delete", "end") : S.P && S.P.report && S.me && S.email ? btn("report", "flag", "Report", "end") : ""}
     </div>
     ${comments.length ? `<div class="comments">${comments.slice(-6).map((c) => `<div class="comment">${avatar(c.by, c.name)}<div class="bubble ${c.kind === "sighting" ? "sighting" : ""}"><b>${esc(c.name || "Neighbour")}</b> <span class="small muted">${timeAgo(c.at)}${c.kind === "sighting" ? " · sighting" : ""}</span><div>${esc(c.text)}</div>${c.where ? `<div class="small muted">${ico("pin")} ${esc(c.where)}</div>` : ""}${c.photo ? photoOrPh(c.photo, "", "Sighting photo").replace("<img ", '<img style="margin-top:6px;border-radius:10px;max-height:220px" ') : ""}</div></div>`).join("")}</div>` : ""}
   </article>`;
@@ -384,6 +386,7 @@ routes.feed = function () {
   const list = visiblePosts();
   const types = [["all", "All"], ["lost", "Lost"], ["found", "Found"], ["sighting", "Sightings"], ["reunited", "Reunited"], ["general", "Posts"]];
   $("#view").innerHTML = `<div class="stack">
+    ${verifyBanner()}
     ${S.P.auth && !S.me ? guestHero() : ""}
     ${S.filter === "all" && !S.q ? missingBoard() : ""}
     <div class="card pad stack-sm composer-card">
@@ -454,6 +457,7 @@ function bindPostActions(root) {
     if (act === "flyer") { const pet = petById(p.petId); if (pet) return flyerFor(pet, p); }
     if (act === "share") return sharePost(p);
     if (act === "reunite") return reunite(p);
+    if (act === "report") return reportForm(p);
     if (act === "delpost") return confirmBox("Delete this post?", "It will be removed from the Paw Feed.", "Delete", async () => { await guard(() => S.P.remove("posts", p.id), "Post deleted"); });
   });
 }
@@ -1227,6 +1231,7 @@ routes.profile = function () {
   if (S.P.auth && !S.me) { routes.feed(); openAuth("login"); return; }
   const p = myProfile() || {};
   $("#view").innerHTML = `<div class="stack"><div class="row between"><h1>Profile &amp; settings</h1>${S.P.auth ? `<a class="btn sm" href="#logout">Log out</a>` : ""}</div>${S.email ? `<p class="small muted" style="margin:0">Signed in as ${esc(S.email)}</p>` : ""}
+    ${S.P.mode === "server" ? `<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="#testing">${ico("hand")} Help test</a><a class="btn sm" href="#feedback">${ico("chat")} Send feedback</a>${S.isAdmin ? `<a class="btn sm" href="#admin">${ico("flag")} Review reports</a>` : ""}</div>` : ""}
     <div class="card pad">${profileFormHtml(p)}</div>
     <div class="card pad stack-sm"><div class="row between"><h3>Membership</h3>${isPremium() ? `<span class="tag premium">Premium</span>` : `<span class="tag general">Free</span>`}</div><a class="btn sm" href="#plans">Manage plan</a></div>
     <div class="card pad stack-sm"><h3>Install on your phone</h3><p class="small muted" style="margin:0"><b>iPhone:</b> open TrackMyPet in Safari → Share → Add to Home Screen. <b>Android:</b> open in Chrome → ⋮ menu → Install app. It opens full-screen like a native app.</p></div>
@@ -1282,11 +1287,13 @@ function openAuth(mode, note) {
       `}
       <p class="err" id="authErr" hidden></p>
       <button class="btn primary" id="authGo">${mode === "login" ? "Log in" : "Create account"}</button>
+      ${mode === "login" && S.P.auth.forgot ? `<button type="button" class="btn ghost sm" id="authForgot" style="align-self:flex-start">Forgot your password?</button>` : ""}
     </form>
     ${demo ? `<div class="banner info small">Just looking? Log in to the sample account <b>${esc(demo)}</b> with password <b>trackmypet-demo</b>.</div>` : ""}
     <p class="small muted" style="margin:0">By continuing you agree to how we handle data in our <a href="privacy.html" target="_blank" rel="noopener">privacy policy</a>.</p>
   </div>`, (root) => {
     $$("[data-m]", root).forEach((b) => (b.onclick = () => openAuth(b.dataset.m, note)));
+    if ($("#authForgot")) $("#authForgot").onclick = () => openForgot($("#au1").value);
     $("#authf").addEventListener("submit", async (e) => {
       e.preventDefault();
       const d = formData(e.target), err = $("#authErr"), go = $("#authGo");
@@ -1310,6 +1317,164 @@ routes.logout = function () {
   confirmBox("Log out?", "You can log back in any time with your e-mail and password.", "Log out", async () => { await S.P.auth.logout(); location.hash = "#feed"; location.reload(); });
 };
 
+
+/* ------------------------------------------------------------------ password reset + e-mail check */
+function openForgot(prefill) {
+  openModal("Reset your password", `<form id="fgf" class="stack">
+    <p class="muted" style="margin:0">Enter the e-mail you signed up with. We'll send a link to choose a new password.</p>
+    <div class="field"><label class="lbl" for="fg1">E-mail</label><input class="in" id="fg1" name="email" type="email" autocomplete="email" required value="${esc(prefill || "")}"></div>
+    <p class="err" id="fgErr" hidden></p>
+    <button class="btn primary">Send reset link</button>
+  </form>`, () => {
+    $("#fgf").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = $("#fg1").value.trim(), btn = $("#fgf button");
+      btn.disabled = true;
+      try {
+        const r = await S.P.auth.forgot(email);
+        $("#fgf").innerHTML = r && r.mail === false
+          ? `<div class="banner warn">E-mail isn't switched on for this site yet, so we can't send reset links. Contact ${esc(CFG.supportEmail || "the TrackMyPet team")} and we'll help.</div>`
+          : `<div class="banner ok"><b>Check your inbox.</b> If there's an account for ${esc(email)}, a reset link is on its way. It works for one hour. Check spam if it doesn't arrive in a few minutes.</div>`;
+      } catch (ex) { $("#fgErr").textContent = ex.message || "Something went wrong — try again."; $("#fgErr").hidden = false; btn.disabled = false; }
+    });
+  });
+}
+routes.reset = function (token) {
+  routes.feed();
+  if (!S.P.auth || !S.P.auth.reset) return;
+  openModal("Choose a new password", `<form id="rsf" class="stack">
+    <div class="field"><label class="lbl" for="rs1">New password (8+ characters)</label><input class="in" id="rs1" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="field"><label class="lbl" for="rs2">Type it again</label><input class="in" id="rs2" type="password" autocomplete="new-password" minlength="8" required></div>
+    <p class="err" id="rsErr" hidden></p>
+    <button class="btn primary">Save password and log in</button>
+  </form>`, () => {
+    $("#rsf").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const a = $("#rs1").value, b = $("#rs2").value, err = $("#rsErr");
+      if (a !== b) { err.textContent = "The two passwords don't match."; err.hidden = false; return; }
+      $("#rsf button").disabled = true;
+      try { await S.P.auth.reset(token, a); location.hash = "#feed"; location.reload(); }
+      catch (ex) { err.textContent = ex.message || "Something went wrong — try again."; err.hidden = false; $("#rsf button").disabled = false; }
+    });
+  });
+};
+routes.verify = async function (token) {
+  routes.feed();
+  if (!S.P.auth || !S.P.auth.verify) return;
+  try { await S.P.auth.verify(token); S.verified = true; toast("E-mail confirmed. Lost-pet alerts will reach you."); }
+  catch (ex) { toast(ex.message || "That confirmation link didn't work."); }
+  history.replaceState(null, "", "#feed"); route();
+};
+function verifyBanner() {
+  if (S.P.mode !== "server" || !S.email || S.verified !== false || !S.mailOn) return "";
+  return `<div class="banner info small row" style="justify-content:space-between;align-items:center;gap:10px"><span><b>Confirm your e-mail.</b> We sent a link to ${esc(S.email)} so alerts can reach you.</span><button class="btn sm" id="resendVerify">Send it again</button></div>`;
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.id !== "resendVerify") return;
+  e.target.disabled = true;
+  try { await S.P.auth.resendVerify(); toast("Sent. Check your inbox (and spam)."); } catch (ex) { toast(ex.message || "Couldn't send — try again later."); e.target.disabled = false; }
+});
+
+/* ------------------------------------------------------------------ reporting */
+function reportForm(p) {
+  if (needAccount("Log in to report a post.")) return;
+  const reasons = [["fake", "Fake or scam (e.g. asks for money upfront)"], ["offensive", "Offensive or abusive"], ["spam", "Spam or advertising"], ["privacy", "Shares someone's private information"], ["resolved", "Pet is already home / out of date"], ["other", "Something else"]];
+  openModal("Report this post", `<form id="rpf" class="stack">
+    <p class="muted" style="margin:0">Reports are private. A post is hidden once several neighbours report it, and the TrackMyPet team reviews it.</p>
+    <fieldset class="stack-sm" style="border:0;padding:0;margin:0"><legend class="lbl">What's wrong?</legend>
+      ${reasons.map(([v, t], i) => `<label class="check"><input type="radio" name="reason" value="${v}" ${i === 0 ? "required" : ""}> ${esc(t)}</label>`).join("")}
+    </fieldset>
+    <div class="field"><label class="lbl" for="rp2">Anything else we should know? (optional)</label><textarea class="in" id="rp2" name="note" rows="3" maxlength="500"></textarea></div>
+    <button class="btn red">Send report</button>
+  </form>`, () => {
+    $("#rpf").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const d = formData(e.target);
+      $("#rpf button").disabled = true;
+      const r = await guard(() => S.P.report(p.id, d.reason, d.note));
+      if (r) { closeModal(); toast("Thanks — we'll take a look."); }
+      else $("#rpf button").disabled = false;
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ admin review */
+routes.admin = async function () {
+  if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
+  $("#view").innerHTML = `<div class="stack-lg"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
+  const [reps, fb] = await Promise.all([S.P.admin.reports().catch(() => []), S.P.admin.feedback().catch(() => [])]);
+  $("#admR").innerHTML = reps.length ? reps.map((r) => `<div class="card pad stack-sm">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${r.post ? esc((r.post.type || "") + ": " + (r.post.petName || r.post.species || "post")) : "Post already deleted"}</b>${r.post && r.post.hidden ? `<span class="tag lost">hidden</span>` : `<span class="tag home">visible</span>`}</div>
+      ${r.post ? `<p class="small" style="margin:0">${esc((r.post.text || r.post.description || "").slice(0, 240))}</p><p class="small muted" style="margin:0">by ${esc(r.post.authorName || "")} · ${esc(r.post.where || r.post.neighborhood || "")}</p>` : ""}
+      ${r.reports.map((x) => `<div class="small"><b>${esc(x.reason)}</b> ${esc(x.note || "")} <span class="muted">${timeAgo(x.at)}</span></div>`).join("") || `<div class="small muted">Hidden by the team.</div>`}
+      ${r.post ? `<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="#post-${esc(r.postId)}">Open</a>${r.post.hidden ? `<button class="btn sm" data-adm="restore" data-id="${esc(r.postId)}">Restore</button>` : `<button class="btn sm" data-adm="hide" data-id="${esc(r.postId)}">Hide</button>`}<button class="btn sm red" data-adm="delete" data-id="${esc(r.postId)}">Delete</button></div>` : ""}
+    </div>`).join("") : `<div class="card pad muted">Nothing reported. 🎉</div>`.replace(" 🎉", "");
+  $("#admF").innerHTML = fb.length ? fb.map((f) => `<div class="card pad stack-sm"><div class="small muted">${esc(f.kind)} · ${esc(f.email || "anonymous")} · ${timeAgo(f.at)} · ${esc(f.page)}</div><div style="white-space:pre-wrap">${esc(f.text)}</div></div>`).join("") : `<div class="card pad muted">No feedback yet.</div>`;
+  $$("[data-adm]").forEach((b) => (b.onclick = async () => {
+    const act = b.dataset.adm;
+    const go = async () => { await guard(() => S.P.admin.act(b.dataset.id, act), act === "delete" ? "Post deleted" : act === "hide" ? "Post hidden" : "Post restored"); routes.admin(); };
+    if (act === "delete") confirmBox("Delete this post for good?", "This can't be undone.", "Delete", go); else go();
+  }));
+};
+
+/* ------------------------------------------------------------------ testers */
+const TEST_STEPS = [
+  { id: "signup", t: "Create your account", d: "Use your real e-mail so alerts reach you.", href: "#signup", done: () => !!S.email },
+  { id: "verify", t: "Confirm your e-mail", d: "Tap the link we e-mailed you.", done: () => S.verified === true || S.mailOn === false },
+  { id: "pet", t: "Add your pet", d: "Name, a clear photo of their face, and any markings.", href: "#pets", done: () => S.pets.some((p) => p.ownerId === S.me) },
+  { id: "tag", t: "Print a QR tag and scan it", d: "On your pet's page, print the QR tag, then scan it with your phone camera. You should get an alert.", href: "#pets", done: () => S.notes.some((n) => n.kind === "qr") },
+  { id: "lost", t: "Report a pretend lost pet", d: "Start the title with TEST so neighbours know. Then print its flyer and mark it reunited.", href: "#lost", done: () => S.posts.some((p) => p.authorId === S.me && p.type === "lost") },
+  { id: "sight", t: "Post a sighting on someone else's post", d: "Use \"I saw this pet\" on any lost-pet post.", href: "#feed", done: () => S.posts.some((p) => (p.comments || []).some((c) => c.by === S.me && c.kind === "sighting")) },
+  { id: "found", t: "Try \"I found a pet\" with a photo", d: "Use a photo of your own pet. You should get a match alert.", href: "#found", done: () => S.notes.some((n) => n.kind === "match") },
+  { id: "phone", t: "Add TrackMyPet to your phone's home screen", d: "iPhone: Share, then Add to Home Screen. Android: menu, then Install app.", done: null },
+  { id: "logout", t: "Log out, then use \"Forgot your password?\"", d: "Make sure the reset e-mail arrives and works.", done: null },
+];
+function testerDone() { try { return JSON.parse(localStorage.getItem("tmp_test") || "{}"); } catch (e) { return {}; } }
+routes.testing = function () {
+  const ticked = testerDone();
+  const rows = TEST_STEPS.map((s) => ({ ...s, ok: (s.done && s.done()) || !!ticked[s.id] }));
+  const n = rows.filter((r) => r.ok).length;
+  $("#view").innerHTML = `<div class="stack-lg">
+    <div class="stack-sm"><h1>Help test TrackMyPet</h1><p class="muted" style="margin:0">Thanks for trying it out! Work through these at your own pace (about 20 minutes in all), and tell us anything that's confusing, broken or missing.</p></div>
+    <div class="card pad stack-sm"><div class="row" style="justify-content:space-between"><b>${n} of ${rows.length} done</b></div><div class="meter"><i style="width:${Math.round((n / rows.length) * 100)}%"></i></div></div>
+    <ol class="card pad stack" style="list-style:none;margin:0">
+      ${rows.map((r) => `<li class="row" style="align-items:flex-start;gap:12px">
+        <label class="check" style="margin-top:2px"><input type="checkbox" data-step="${r.id}" ${r.ok ? "checked" : ""} ${r.done && r.done() ? "disabled" : ""} aria-label="${esc(r.t)} done"></label>
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px"><b${r.ok ? ' style="text-decoration:line-through;text-decoration-thickness:1px;opacity:.7"' : ""}>${esc(r.t)}</b><span class="small muted">${esc(r.d)}</span></div>
+        ${r.href && !r.ok ? `<a class="btn sm" href="${r.href}">Go</a>` : ""}
+      </li>`).join("")}
+    </ol>
+    <div class="card pad stack"><h2 style="margin:0">Tell us what you think</h2>${feedbackFormHtml("t")}</div>
+  </div>`;
+  $$("[data-step]").forEach((c) => (c.onchange = () => { const t = testerDone(); t[c.dataset.step] = c.checked; try { localStorage.setItem("tmp_test", JSON.stringify(t)); } catch (e) { /* ignore */ } routes.testing(); }));
+  bindFeedback("t");
+};
+function feedbackFormHtml(k) {
+  return `<form id="fb${k}" class="stack">
+    <div class="field"><label class="lbl" for="fb${k}1">What kind of feedback?</label><select class="in" id="fb${k}1" name="kind"><option value="bug">Something's broken</option><option value="confusing">Something's confusing</option><option value="idea" selected>An idea or request</option><option value="love">Something I liked</option></select></div>
+    <div class="field"><label class="lbl" for="fb${k}2">Tell us more</label><textarea class="in" id="fb${k}2" name="text" rows="4" maxlength="4000" required placeholder="What were you trying to do, and what happened?"></textarea></div>
+    ${S.email ? "" : `<div class="field"><label class="lbl" for="fb${k}3">Your e-mail (optional, if you'd like a reply)</label><input class="in" id="fb${k}3" name="email" type="email"></div>`}
+    <button class="btn primary" style="align-self:flex-start">Send feedback</button>
+  </form>`;
+}
+function bindFeedback(k, after) {
+  const f = $("#fb" + k); if (!f) return;
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const d = formData(f);
+    f.querySelector("button").disabled = true;
+    let r = false;
+    try { await S.P.feedback(Object.assign(d, { page: currentRoute() })); r = true; } catch (ex) { toast(ex.message || "Couldn't send — try again."); }
+    if (r) { f.innerHTML = `<div class="banner ok"><b>Thank you!</b> Your feedback went straight to the TrackMyPet team.</div>`; if (after) setTimeout(after, 1600); }
+    else f.querySelector("button").disabled = false;
+  });
+}
+routes.feedback = function () {
+  routes.feed();
+  if (!S.P.feedback) return;
+  openModal("Send feedback", feedbackFormHtml("m"), () => bindFeedback("m", closeModal));
+};
+
 /* ------------------------------------------------------------------ boot */
 let qT;
 $("#q").addEventListener("input", (e) => { clearTimeout(qT); qT = setTimeout(() => { S.q = e.target.value.trim(); if (!/^#?(feed|post)/.test(location.hash) && location.hash) location.hash = "#feed"; else route(); }, 220); });
@@ -1319,6 +1484,9 @@ async function boot() {
   if (!S.P) { $("#view").innerHTML = `<div class="card pad stack-sm"><h2>Sign in to use TrackMyPet</h2><p class="muted">This page needs you to be signed in to see and post neighbourhood alerts.</p></div>`; return; }
   const info = await S.P.init();
   S.me = info.userId; S.canWrite = info.canWrite; S.platformName = info.platformName || ""; S.demoLogin = info.demoLogin || ""; S.email = info.email || ""; S.persistent = info.persistent !== false;
+  if (S.P.auth && S.P.auth.me && S.email) { try { const m = await S.P.auth.me(); S.verified = !!m.verified; S.isAdmin = !!m.admin; S.mailOn = !!m.mail; } catch (e) { /* offline */ } }
+  const navAdmin = $("#navAdmin"); if (navAdmin) navAdmin.hidden = !S.isAdmin;
+  const navTest = $("#navTest"), navFb = $("#navFb"); if (S.P.mode !== "server") { if (navTest) navTest.hidden = true; if (navFb) navFb.hidden = true; }
   if (S.P.mode === "server" && !(window.Native && Native.is) && "serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js").catch(() => {}); }
   const timer = setTimeout(() => { if (!S.loaded.posts) $("#view").insertAdjacentHTML("afterbegin", `<div class="banner warn small">Can't reach the data yet — showing what we have.</div>`); }, 10000);
   let pending;

@@ -17,7 +17,8 @@
  *   PORT, PUBLIC_URL
  *   DATABASE_URL        Postgres connection string (Neon, Render Postgres, Supabase…). Without it data goes to DATA_FILE (JSON).
  *   DATA_FILE           JSON database file when DATABASE_URL is not set (default data/db.json)
- *   SEED_DEMO=0         don't load the sample neighbourhood into an empty database
+ *   SEED_DEMO=0         no sample neighbourhood (removes it if it was loaded earlier)
+ *   ADMIN_EMAILS        comma-separated e-mails that can review reported posts (#admin)
  *   DEMO_PASSWORD       password of the sample account maya.demo@example.com (default trackmypet-demo)
  *   ANTHROPIC_API_KEY, ANTHROPIC_MODEL (default claude-sonnet-5-5)
  *   RESEND_API_KEY or SENDGRID_API_KEY, MAIL_FROM
@@ -52,7 +53,7 @@ for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "RESEND_API_KEY", "SEND
 
 /* ----------------------------------------------------------------- storage */
 // Everything lives in memory (small-to-medium scale) and is written through to Postgres or a JSON file.
-const PRIVATE = ["accounts", "sessions"];
+const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback"];
 const ALL = COLLECTIONS.concat(PRIVATE);
 let db = Object.fromEntries(ALL.map((c) => [c, {}]));
 
@@ -170,19 +171,59 @@ function seedDemo() {
   log("loaded sample neighbourhood:", Object.keys(seed.pets || {}).length, "pets,", Object.keys(seed.posts || {}).length, "posts");
 }
 
+// SEED_DEMO=0 on a database that has the sample neighbourhood: take it all out (accounts, pets, posts, comments, alerts).
+function removeDemo() {
+  const isDemo = (u) => typeof u === "string" && u.startsWith("demo-");
+  let n = 0;
+  for (const [k, a] of Object.entries(db.accounts)) if (a.demo || isDemo(a.uid)) { delete db.accounts[k]; n++; }
+  for (const [k, x] of Object.entries(db.sessions)) if (isDemo(x.uid)) delete db.sessions[k];
+  for (const c of COLLECTIONS) for (const [id, d] of Object.entries(db[c])) {
+    if (isDemo(id) || d.sample || isDemo(d.ownerId) || isDemo(d.authorId) || (c === "notifications" && (isDemo(d.to) || isDemo(d.from)))) { delete db[c][id]; n++; continue; }
+    if (c === "posts" && Array.isArray(d.comments) && d.comments.some((m) => isDemo(m.by))) d.comments = d.comments.filter((m) => !isDemo(m.by));
+  }
+  if (n) log("removed sample neighbourhood:", n, "records");
+  return n;
+}
+
 async function init() {
   const data = await store.load();
   for (const c of ALL) db[c] = Object.assign({}, data[c] || {});
   // Load the sample neighbourhood once (also into a database that already has real users), unless SEED_DEMO=0.
   if (env.SEED_DEMO !== "0" && !db.accounts[DEMO_EMAIL] && !db.profiles["demo-maya"]) { seedDemo(); await store.flush(); }
+  if (env.SEED_DEMO === "0" && removeDemo()) await store.flush();
   if (store.kind === "file" && (env.RENDER || env.RAILWAY_ENVIRONMENT)) log("WARNING: no DATABASE_URL — data is kept in a file and is lost when this server restarts. Set DATABASE_URL (see docs/DEPLOY.md).");
   log(`storage: ${store.kind}`, store.kind === "file" ? DATA_FILE : "", "·", Object.keys(db.profiles).length, "profiles,", Object.keys(db.pets).length, "pets");
 }
 const ready = init();
 
+/* ----------------------------------------------------------------- one-time links (password reset, e-mail check) */
+function makeToken(kind, email, ttlMs) {
+  const raw = crypto.randomBytes(24).toString("base64url");
+  for (const [k, t] of Object.entries(db.tokens)) if ((t.kind === kind && t.email === email) || t.exp < Date.now()) delete db.tokens[k];
+  db.tokens[sha(raw)] = { kind, email, exp: Date.now() + ttlMs };
+  save();
+  return raw;
+}
+function useToken(kind, raw) {
+  const k = sha(String(raw || "")), t = db.tokens[k];
+  if (!t || t.kind !== kind || t.exp < Date.now()) return null;
+  delete db.tokens[k]; save();
+  return t.email;
+}
+const isAdmin = (uid) => {
+  const a = accountByUid(uid), list = String(env.ADMIN_EMAILS || env.SUPPORT_EMAIL || "").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
+  return !!(a && list.includes(a[0]));
+};
+const mailReady = () => !!(env.RESEND_API_KEY || env.SENDGRID_API_KEY);
+function sendVerify(email) {
+  const raw = makeToken("verify", email, 7 * 864e5);
+  return sendEmail(email, "Confirm your TrackMyPet e-mail", `Hi! Tap to confirm this is your e-mail address, so lost-pet alerts reach you:\n\n${publicUrl()}/#verify-${raw}\n\nIf you didn't sign up for TrackMyPet, ignore this e-mail.`);
+}
+
 /* ----------------------------------------------------------------- messaging */
 async function sendEmail(to, subject, text) {
   if (!to) return;
+  if (env.MAIL_LOG_FILE) fs.appendFileSync(env.MAIL_LOG_FILE, JSON.stringify({ to, subject, text }) + "\n"); // development: see outgoing mail
   if (env.RESEND_API_KEY) {  // Resend: free for 3,000 e-mails/month
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -397,7 +438,7 @@ async function api(req, res, parts, url) {
     if (id === "me" && req.method === "GET") {
       if (!uid) return send(res, 401, { error: "not signed in" });
       const a = accountByUid(uid);
-      return send(res, 200, { uid, email: a ? a[0] : "" });
+      return send(res, 200, { uid, email: a ? a[0] : "", verified: !!(a && a[1].verified), admin: isAdmin(uid), mail: mailReady() });
     }
     if (req.method !== "POST") return send(res, 405, "method");
     if (id === "logout") {
@@ -408,6 +449,35 @@ async function api(req, res, parts, url) {
     if (limited("auth:" + ipOf(req), 20, 10 * 60e3)) return send(res, 429, { error: "Too many attempts — try again in a few minutes." });
     const b = JSON.parse(await readBody(req) || "{}");
     const email = normEmail(b.email), pw = String(b.password || "");
+    if (id === "forgot") {
+      // Same answer whether or not the account exists, so this can't be used to find out who has one.
+      if (db.accounts[email] && !db.accounts[email].demo) {
+        const raw = makeToken("reset", email, 60 * 60e3);
+        sendEmail(email, "Reset your TrackMyPet password", `Someone (hopefully you) asked to reset your TrackMyPet password. This link works for one hour:\n\n${publicUrl()}/#reset-${raw}\n\nIf it wasn't you, ignore this e-mail; your password stays the same.`).catch((e) => log("reset mail", e.message));
+      }
+      return send(res, 200, { ok: true, mail: mailReady() });
+    }
+    if (id === "reset") {
+      if (pw.length < 8) return send(res, 400, { error: "Use at least 8 characters for your password." });
+      const who = useToken("reset", b.token);
+      if (!who || !db.accounts[who]) return send(res, 400, { error: "This reset link has expired or was already used. Ask for a new one." });
+      Object.assign(db.accounts[who], hashPassword(pw), { verified: true }); // the link arrived by e-mail, so the address works
+      for (const [k, x] of Object.entries(db.sessions)) if (x.uid === db.accounts[who].uid) delete db.sessions[k]; // sign out everywhere
+      const token = newSession(db.accounts[who].uid); save();
+      return send(res, 200, { token, uid: db.accounts[who].uid, email: who });
+    }
+    if (id === "verify") {
+      const who = useToken("verify", b.token);
+      if (!who || !db.accounts[who]) return send(res, 400, { error: "This confirmation link has expired or was already used." });
+      db.accounts[who].verified = true; save();
+      return send(res, 200, { ok: true, email: who });
+    }
+    if (id === "resend-verify") {
+      if (!uid) return send(res, 401, { error: "Please log in." });
+      const a = accountByUid(uid);
+      if (a && !a[1].verified) sendVerify(a[0]).catch((e) => log("verify mail", e.message));
+      return send(res, 200, { ok: true, mail: mailReady() });
+    }
     if (id === "login") {
       const acct = db.accounts[email];
       if (!acct || !checkPassword(acct, pw)) return send(res, 401, { error: "Wrong e-mail or password." });
@@ -431,6 +501,7 @@ async function api(req, res, parts, url) {
         neighborhood: String(b.neighborhood || prev.neighborhood || "").slice(0, 80), zip: String(b.zip || prev.zip || "").slice(0, 12),
       });
       const token = newSession(newUid); save();
+      sendVerify(email).catch((e) => log("verify mail", e.message));
       return send(res, 201, { token, uid: newUid, email });
     }
     return send(res, 404, "not found");
@@ -483,6 +554,58 @@ async function api(req, res, parts, url) {
     save(); log("account deleted", uid);
     return send(res, 204, "");
   }
+  if (coll === "reports") {
+    if (!uid) return send(res, 401, { error: "Please log in." });
+    if (req.method === "POST" && !id) {
+      if (limited("report:" + uid, 20, 60 * 60e3)) return send(res, 429, { error: "Too many reports — try again later." });
+      const b = JSON.parse(await readBody(req) || "{}");
+      const post = db.posts[b.postId];
+      if (!post) return send(res, 404, { error: "Post not found." });
+      const key = b.postId + ":" + uid;
+      db.reports[key] = { postId: b.postId, by: uid, reason: String(b.reason || "other").slice(0, 40), note: String(b.note || "").slice(0, 500), at: Date.now() };
+      const count = new Set(Object.values(db.reports).filter((r) => r.postId === b.postId).map((r) => r.by)).size;
+      if (count >= 3 && !post.hidden) { post.hidden = "reports"; log("post auto-hidden after reports", b.postId); }
+      save();
+      const admins = String(env.ADMIN_EMAILS || env.SUPPORT_EMAIL || "").split(",").map((x) => x.trim()).filter(Boolean);
+      admins.forEach((a) => sendEmail(a, `Post reported (${count}): ${post.petName || post.type}`, `Reason: ${db.reports[key].reason}\n${db.reports[key].note}\n\nReview: ${publicUrl()}/#admin`).catch(() => {}));
+      return send(res, 201, { ok: true, hidden: !!post.hidden });
+    }
+    if (req.method === "GET" && !id) {
+      if (!isAdmin(uid)) return send(res, 403, "forbidden");
+      const by = {};
+      for (const r of Object.values(db.reports)) (by[r.postId] = by[r.postId] || []).push(r);
+      const rows = Object.entries(by).map(([postId, rs]) => ({ postId, post: db.posts[postId] ? Object.assign({ id: postId }, db.posts[postId], { photo: undefined }) : null, reports: rs.sort((a, b) => b.at - a.at) }))
+        .concat(Object.entries(db.posts).filter(([pid, p]) => p.hidden && !by[pid]).map(([postId, p]) => ({ postId, post: Object.assign({ id: postId }, p, { photo: undefined }), reports: [] })));
+      return send(res, 200, rows.sort((a, b) => (b.reports[0] ? b.reports[0].at : 0) - (a.reports[0] ? a.reports[0].at : 0)));
+    }
+    if (req.method === "POST" && id) {  // admin decision: hide | restore | delete
+      if (!isAdmin(uid)) return send(res, 403, "forbidden");
+      const b = JSON.parse(await readBody(req) || "{}"), post = db.posts[id];
+      const clear = () => { for (const k of Object.keys(db.reports)) if (db.reports[k].postId === id) delete db.reports[k]; };
+      if (b.action === "delete") { delete db.posts[id]; clear(); }
+      else if (post && b.action === "hide") post.hidden = "admin";
+      else if (post && b.action === "restore") { delete post.hidden; clear(); }
+      else return send(res, 400, "bad action");
+      save(); return send(res, 200, { ok: true });
+    }
+    return send(res, 405, "method");
+  }
+  if (coll === "feedback" && req.method === "POST") {
+    if (limited("fb:" + ipOf(req), 10, 60 * 60e3)) return send(res, 429, { error: "Thanks — that's plenty for now. Try again later." });
+    const b = JSON.parse(await readBody(req) || "{}");
+    const text = String(b.text || "").trim().slice(0, 4000);
+    if (!text) return send(res, 400, { error: "Write a few words first." });
+    const a = uid && accountByUid(uid);
+    const fb = { text, kind: String(b.kind || "idea").slice(0, 20), page: String(b.page || "").slice(0, 80), ua: String(req.headers["user-agent"] || "").slice(0, 200), uid: uid || "", email: a ? a[0] : String(b.email || "").slice(0, 120), at: Date.now() };
+    db.feedback[newId()] = fb; save();
+    const to = env.SUPPORT_EMAIL || String(env.ADMIN_EMAILS || "").split(",")[0];
+    if (to) sendEmail(to, `TrackMyPet feedback (${fb.kind})`, `${text}\n\nFrom: ${fb.email || "anonymous"}\nPage: ${fb.page}\nDevice: ${fb.ua}`).catch(() => {});
+    return send(res, 201, { ok: true });
+  }
+  if (coll === "feedback" && req.method === "GET") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    return send(res, 200, Object.values(db.feedback).sort((a, b) => b.at - a.at).slice(0, 200));
+  }
   if (!COLLECTIONS.includes(coll)) return send(res, 404, "not found");
   // Guests may only message an owner (QR tag scan / "I found your pet"); everything else needs an account.
   if (req.method !== "GET" && !uid) {
@@ -501,7 +624,7 @@ async function api(req, res, parts, url) {
       if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
       if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
       if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : Object.assign({}, p, { microchip: undefined })));
-      if (coll === "posts") rows = rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 300);
+      if (coll === "posts") rows = rows.filter((p) => !p.hidden || p.authorId === uid || (uid && isAdmin(uid))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 300);
       return send(res, 200, rows);
     }
     if (req.method === "POST") {
@@ -522,6 +645,7 @@ async function api(req, res, parts, url) {
   if (req.method === "GET") {
     if (!cur) return send(res, 404, "not found");
     if (coll === "notifications" && cur.to !== uid) return send(res, 404, "not found");
+    if (coll === "posts" && cur.hidden && cur.authorId !== uid && !(uid && isAdmin(uid))) return send(res, 404, "not found");
     if (coll === "profiles" && id !== uid) return send(res, 200, { id, displayName: cur.displayName, neighborhood: cur.neighborhood, zip: cur.zip, plan: cur.plan });
     return send(res, 200, Object.assign({ id }, cur));
   }
@@ -532,6 +656,7 @@ async function api(req, res, parts, url) {
   const body = JSON.parse(await readBody(req));
   if (!isObj(body)) return send(res, 400, "object body required");
   if (coll === "profiles" && id !== uid) return send(res, 403, "forbidden");
+  if (coll === "posts") delete body.hidden;
   if (coll !== "profiles" && cur && !owns(coll, cur, uid)) {
     // Neighbours may add comments to a post and record scans on a tag; nothing else.
     const allowed = coll === "posts" ? ["comments"] : coll === "tags" ? ["scans"] : [];
@@ -540,7 +665,7 @@ async function api(req, res, parts, url) {
   if (req.method === "PUT") {
     if (coll === "tags" && cur && cur.ownerId !== uid) return send(res, 403, "tag registered to another account");
     if (coll === "pets" || coll === "tags") body.ownerId = uid;
-    if (coll === "posts") body.authorId = uid;
+    if (coll === "posts") { body.authorId = uid; if (cur && cur.hidden) body.hidden = cur.hidden; }
     if (coll === "profiles" && cur) body.plan = cur.plan; // plan changes only via Stripe (or the demo PATCH below)
     db[coll][id] = body; save(); return send(res, 200, { id });
   }

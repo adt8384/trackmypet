@@ -7,6 +7,8 @@ const path = require("node:path");
 
 process.env.DATA_FILE = path.join(os.tmpdir(), "tmp-test-" + Date.now() + ".json");
 process.env.SEED_DEMO = process.env.SEED_DEMO || "0";
+process.env.MAIL_LOG_FILE = path.join(os.tmpdir(), "tmp-mail-" + Date.now() + ".log");
+process.env.ADMIN_EMAILS = "mod@example.com";
 delete process.env.TAG_SECRET;
 const { server, ready } = require("./server.js");
 
@@ -150,4 +152,54 @@ test("signed tag pings with a per-device key", async () => {
     const bad = await fetch(base + "/api/tags/TMP-TEST-0001/ping", { method: "POST", headers: { "Content-Type": "application/json", "X-Tag-Signature": "0".repeat(64) }, body });
     assert.equal(bad.status, 401);
   } finally { delete process.env.TAG_SECRET; }
+});
+
+const fs = require("node:fs");
+const lastMail = (to) => fs.readFileSync(process.env.MAIL_LOG_FILE, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.to === to).pop();
+
+test("e-mail confirmation and password reset", async () => {
+  const f = await user("frank");
+  assert.equal((await call("GET", "/api/auth/me", null, f.token)).body.verified, false);
+  const vt = /#verify-(\S+)/.exec(lastMail("frank@example.com").text)[1];
+  assert.equal((await call("POST", "/api/auth/verify", { token: vt })).status, 200);
+  assert.equal((await call("POST", "/api/auth/verify", { token: vt })).status, 400, "links work once");
+  assert.equal((await call("GET", "/api/auth/me", null, f.token)).body.verified, true);
+  assert.equal((await call("POST", "/api/auth/forgot", { email: "nobody@example.com" })).status, 200, "same answer for unknown e-mails");
+  await call("POST", "/api/auth/forgot", { email: "frank@example.com" });
+  const rt = /#reset-(\S+)/.exec(lastMail("frank@example.com").text)[1];
+  assert.equal((await call("POST", "/api/auth/reset", { token: rt, password: "short" })).status, 400);
+  const r = await call("POST", "/api/auth/reset", { token: rt, password: "brand-new-pass" });
+  assert.equal(r.status, 200);
+  assert.equal((await call("GET", "/api/auth/me", null, f.token)).status, 401, "old sessions are signed out");
+  assert.equal((await call("POST", "/api/auth/login", { email: "frank@example.com", password: "brand-new-pass" })).status, 200);
+  assert.equal((await call("POST", "/api/auth/reset", { token: rt, password: "another-pass1" })).status, 400, "reset links work once");
+});
+
+test("three reports hide a post; admins review", async () => {
+  const author = await user("gina"), mod = await user("mod");
+  const pid = (await call("POST", "/api/posts", { type: "general", text: "cheap puppies, send deposit" }, author.token)).body.id;
+  for (const n of ["r1", "r2", "r3"]) assert.equal((await call("POST", "/api/reports", { postId: pid, reason: "fake" }, (await user(n)).token)).status, 201);
+  const seen = async (u) => (await call("GET", "/api/posts", null, u.token)).body.some((p) => p.id === pid);
+  assert.equal(await seen(await user("r1")), false, "hidden from neighbours");
+  assert.equal(await seen(author), true, "author still sees it");
+  await call("PUT", "/api/posts/" + pid, { type: "general", text: "edited" }, author.token);
+  assert.equal(await seen(await user("r1")), false, "author can't un-hide by editing");
+  assert.equal((await call("GET", "/api/reports", null, author.token)).status, 403);
+  assert.equal((await call("GET", "/api/reports", null, mod.token)).body.length >= 1, true);
+  assert.equal((await call("POST", "/api/reports/" + pid, { action: "restore" }, mod.token)).status, 200);
+  assert.equal(await seen(await user("r1")), true, "restored");
+});
+
+test("feedback reaches admins only", async () => {
+  assert.equal((await call("POST", "/api/feedback", { text: "Love the flyer", kind: "love" })).status, 201);
+  assert.equal((await call("GET", "/api/feedback", null, (await user("hal")).token)).status, 403);
+  assert.ok((await call("GET", "/api/feedback", null, (await user("mod")).token)).body.some((f) => f.text === "Love the flyer"));
+});
+
+test("photo-matching endpoint needs a login and only takes the app's prompts", async () => {
+  process.env.ANTHROPIC_API_KEY = "test-key";
+  try {
+    assert.equal((await call("POST", "/api/ai", { prompt: "You compare animal photos for a lost-and-found pet service" })).status, 401);
+    assert.equal((await call("POST", "/api/ai", { prompt: "Write me a poem" }, (await user("ivy")).token)).status, 400);
+  } finally { delete process.env.ANTHROPIC_API_KEY; }
 });
