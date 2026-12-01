@@ -730,12 +730,14 @@ routes.pets = function () {
   const mine = myPets();
   $("#view").innerHTML = `<div class="stack">
     <div class="row between"><h1>My pets</h1><button class="btn primary" id="addPet">+ Add a pet</button></div>
+    ${freeTagCard()}
     ${PREMIUM_LIVE && !isPremium() ? `<p class="small muted">Free plan: up to ${FREE_PET_LIMIT} pet profiles. <a href="#plans">Premium</a> is unlimited.</p>` : ""}
     ${mine.length ? `<div class="petgrid">${mine.map((p) => `<a class="card petcard" href="#pet-${esc(p.id)}">${photoOrPh((p.photos || [])[0], "", p.name)}<div class="meta"><div class="row between"><b>${esc(p.name)}</b><span class="tag ${p.status === "lost" ? "lost" : "home"}">${p.status === "lost" ? "Lost" : "Home"}</span></div><div class="small muted">${esc([p.breed, p.species].filter(Boolean).join(" · "))}</div>${p.tagId ? `<div class="small" style="color:var(--teal);font-weight:700">Live tag linked</div>` : ""}</div></a>`).join("")}</div>`
       : `<div class="card empty">${speciesIcon()}<p><b>Create your pet's profile</b><br>Photos and details let neighbours and our photo matcher recognise them if they ever go missing.</p><button class="btn primary" id="addPet2">Add your first pet</button></div>`}
   </div>`;
   const add = () => { if (PREMIUM_LIVE && !isPremium() && mine.length >= FREE_PET_LIMIT) { toast(`Free plan holds ${FREE_PET_LIMIT} pets — upgrade for more`); location.hash = "#plans"; return; } petForm(); };
   $("#addPet").onclick = add; if ($("#addPet2")) $("#addPet2").onclick = add;
+  bindFreeTag();
 };
 
 function petForm(pet) {
@@ -1113,6 +1115,72 @@ routes.scan = function (tagId) {
 };
 
 /* ------------------------------------------------------------------ alerts */
+/* ------------------------------------------------------------------ invite links (#join-CODE, made on the Admin page) */
+function joinCode() { try { return sessionStorage.getItem("tmp_invite") || ""; } catch (e) { return ""; } }
+routes.join = async function (code) {
+  code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const st = S.P.inviteStatus ? await S.P.inviteStatus(code).catch(() => ({ status: "unknown" })) : { status: "unknown" };
+  const open = st.status === "open";
+  if (S.me) {
+    $("#view").innerHTML = `<div class="card pad stack"><h1>You're already signed in</h1><p class="muted" style="margin:0">Invite links are for new accounts. Report a lost pet straight away:</p><div class="row"><a class="btn red" href="#lost">Report a lost pet</a><a class="btn" href="#shelters">Shelters &amp; help</a></div></div>`;
+    return;
+  }
+  $("#view").innerHTML = `<div class="stack">
+    <section class="card pad stack joinhero">
+      <h1 class="disp">Sorry your pet is missing. Let's get your neighbours looking.</h1>
+      <p style="margin:0">TrackMyPet sends a free lost-pet alert to everyone nearby, checks found-pet photos for a match, and makes a printable flyer with a QR code that reaches your phone.</p>
+      ${open ? `<div class="banner ok small">${ico("heart")} This link includes a <b>free engraved QR collar tag</b> for your pet: one per link, for when they're home.</div>`
+        : `<div class="banner info small">${st.status === "used" ? "This link's free tag has already been claimed" : st.status === "expired" ? "This link's free-tag offer has expired" : "This link isn't valid any more"}, but everything else is free.</div>`}
+      <ol class="small" style="margin:0;padding-left:20px;display:grid;gap:6px">
+        <li>Create a free account (1 minute)</li><li>Report your pet lost: neighbours nearby are alerted</li><li>Print the flyer and share the alert on Nextdoor and Facebook</li></ol>
+      <button class="btn red lg" id="joinGo">Sign up &amp; report my lost pet</button>
+      <p class="small muted" style="margin:0">Already have an account? <a href="#login">Log in</a>. Found a pet instead? <a href="#found">I found a pet</a>.</p>
+    </section>
+    <div class="card pad stack-sm"><h3>While you're here</h3><p class="small muted" style="margin:0">Visit or call your local animal shelter too: found pets are often taken there.</p><a class="btn sm" href="#shelters" style="align-self:flex-start">${ico("pin")} Shelters near you</a></div>
+  </div>`;
+  $("#joinGo").onclick = () => {
+    try { sessionStorage.setItem("tmp_after", "#lost"); if (open) sessionStorage.setItem("tmp_invite", code); else sessionStorage.removeItem("tmp_invite"); } catch (e) { /* ignore */ }
+    openAuth("signup", open ? "Your free QR collar tag is added to your account when you sign up." : "");
+  };
+};
+function freeTagCard() {
+  const ft = (myProfile() || {}).freeTag; if (!ft || !ft.tagId) return "";
+  const linked = S.tags.find((t) => t.id === ft.tagId);
+  if (linked) return "";
+  return `<div class="card pad stack-sm freetag"><div class="row between"><h3 style="margin:0">${ico("heart")} Your free QR collar tag</h3><span class="tag home">${esc(ft.tagId)}</span></div>
+    <p class="small muted" style="margin:0">We'll be in touch by e-mail to get your engraved tag to you. Link it to your pet now, so it works the moment it's on the collar.</p>
+    <button class="btn sm primary" id="freeTagGo" style="align-self:flex-start">Link it to my pet</button></div>`;
+}
+function bindFreeTag() {
+  const ft = (myProfile() || {}).freeTag;
+  if ($("#freeTagGo")) $("#freeTagGo").onclick = () => (myPets().length ? activateForm(myPets(), true, ft.tagId) : (toast("Add your pet first, then link the tag"), petForm()));
+}
+async function adminInvites() {
+  const box = $("#admInv"); if (!box) return;
+  const list = await S.P.admin.invites().catch(() => []);
+  const lab = { open: ["home", "Not used yet"], used: ["found", "Claimed"], expired: ["general", "Expired"] };
+  $("#invList").innerHTML = list.length ? list.map((x) => `<div class="row between" style="gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px">
+      <span><b>${esc(x.note || x.code)}</b> <span class="tag ${(lab[x.status] || lab.expired)[0]}">${(lab[x.status] || lab.expired)[1]}</span><br>
+      <span class="small muted">${x.status === "used" ? `${esc(x.name)} · ${esc(x.email)} · ${esc(x.neighborhood)} · tag ${esc(x.tagId)}${x.tagActivated ? " (linked to a pet)" : ""} · ${timeAgo(x.usedAt)}` : `made ${timeAgo(x.at)} · ${esc(x.url)}`}</span></span>
+      ${x.status === "open" ? `<button class="btn sm" data-invcopy="${esc(x.url)}">Copy link</button>` : ""}</div>`).join("") : `<p class="small muted" style="margin:0">No links yet.</p>`;
+  $$("[data-invcopy]").forEach((b) => (b.onclick = () => navigator.clipboard.writeText(b.dataset.invcopy).then(() => toast("Link copied"), () => toast(b.dataset.invcopy))));
+}
+function adminInviteResult(r, note) {
+  const reply = `So sorry about your pet. TrackMyPet can send a free lost-pet alert to neighbours nearby and make a printable flyer. Sign up with this link and you'll also get a free QR collar tag for when they're home: ${r.url}`;
+  $("#invOut").innerHTML = `<div class="card pad stack-sm invout">
+    <div class="row" style="gap:16px;align-items:flex-start;flex-wrap:wrap"><div class="qrbox" style="margin:0">${PrintKit.qrSvg(r.url, 132)}</div>
+    <div class="stack-sm" style="flex:1;min-width:220px"><b>One-time link${note ? " · " + esc(note) : ""}</b>
+      <input class="in" readonly value="${esc(r.url)}" onclick="this.select()" aria-label="Invite link">
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm primary" id="invCopy">Copy link</button><button class="btn sm" id="invQr">Download QR (PNG)</button><a class="btn sm" target="_blank" rel="noopener" href="https://nextdoor.com/sharekit/?source=trackmypet&body=${encodeURIComponent(reply)}">Open Nextdoor</a></div>
+      <span class="small muted">Works for one sign-up (that person gets one free tag), then becomes a normal sign-up link. Free-tag offer ends ${new Date(r.expiresAt).toLocaleDateString()}.</span></div></div>
+    <label class="lbl" for="invReply">Reply to paste under the Nextdoor post</label><textarea class="in" id="invReply" rows="3">${esc(reply)}</textarea>
+    <button class="btn sm" id="invCopyReply" style="align-self:flex-start">Copy reply</button></div>`;
+  const copy = (t, m) => navigator.clipboard.writeText(t).then(() => toast(m), () => toast("Select it and copy"));
+  $("#invCopy").onclick = () => copy(r.url, "Link copied");
+  $("#invCopyReply").onclick = () => copy($("#invReply").value, "Reply copied: paste it on Nextdoor");
+  $("#invQr").onclick = async () => { const blob = await (await fetch(PrintKit.qrPng(r.url, 800))).blob(); await S.P.download(`trackmypet-invite-${r.code}.png`, blob); };
+}
+
 /* ------------------------------------------------------------------ found-pet help: shelters, rescues, fosters */
 function regionFor(zip, town) {
   const R = (window.TMP_RESOURCES || {}).regions || [];
@@ -1404,11 +1472,11 @@ function zoneForm(tag) {
   });
 }
 
-function activateForm(pets, idTag) {
+function activateForm(pets, idTag, presetId) {
   if (needAccount("Create a free account (or log in) to activate a tag.")) return;
   const demoId = "TMP-" + Platform.uid().slice(0, 4).toUpperCase() + "-" + Platform.uid().slice(0, 4).toUpperCase();
   openModal("Activate a tag", `<form id="af" class="stack">
-    <div class="field"><label class="lbl" for="a1">Tag ID (on the back of the tag)</label><input class="in" id="a1" name="id" required pattern="[A-Za-z0-9\\-]{6,20}" placeholder="TMP-XXXX-XXXX" style="text-transform:uppercase"></div>
+    <div class="field"><label class="lbl" for="a1">Tag ID (on the back of the tag)</label><input class="in" id="a1" name="id" required pattern="[A-Za-z0-9\\-]{6,20}" placeholder="TMP-XXXX-XXXX" style="text-transform:uppercase" value="${esc(presetId || "")}"></div>
     ${idTag ? "" : `<button type="button" class="btn sm" id="demoId">No tag yet? Create a demo tag</button>`}
     <div class="field"><label class="lbl" for="a2">Pet wearing it</label><select class="in" id="a2" name="pet" required>${pets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></div>
     ${pets.length ? "" : `<p class="small">Add a pet first.</p>`}
@@ -1568,6 +1636,7 @@ function openAuth(mode, note) {
       <div class="field"><label class="lbl" for="au2">Password (8+ characters)</label><input class="in" id="au2" name="password" type="password" autocomplete="new-password" minlength="8" required></div>
       <div class="grid2"><div class="field"><label class="lbl" for="au4">Neighbourhood</label><input class="in" id="au4" name="neighborhood" placeholder="e.g. San Carlos" required></div><div class="field"><label class="lbl" for="au5">ZIP code</label><input class="in" id="au5" name="zip" inputmode="numeric" placeholder="94070"></div></div>
       <div class="field"><label class="lbl" for="au6">Mobile (optional, for text alerts)</label><input class="in" id="au6" name="phone" type="tel" autocomplete="tel"></div>
+      ${joinCode() ? `<input type="hidden" name="invite" value="${esc(joinCode())}">` : ""}
       `}
       <p class="err" id="authErr" hidden></p>
       <button class="btn primary" id="authGo">${mode === "login" ? "Log in" : "Create account"}</button>
@@ -1584,7 +1653,8 @@ function openAuth(mode, note) {
       err.hidden = true; go.disabled = true; go.textContent = mode === "login" ? "Logging in…" : "Creating account…";
       try {
         if (mode === "login") await S.P.auth.login(d.email, d.password); else await S.P.auth.signup(d);
-        location.hash = mode === "login" ? "#feed" : "#pets";
+        let after = ""; try { after = sessionStorage.getItem("tmp_after") || ""; sessionStorage.removeItem("tmp_after"); sessionStorage.removeItem("tmp_invite"); } catch (e2) { /* ignore */ }
+        location.hash = after || (mode === "login" ? "#feed" : "#pets");
         location.reload();
       } catch (ex) {
         err.textContent = (ex && ex.message) || "Something went wrong — try again."; err.hidden = false;
@@ -1964,7 +2034,11 @@ function reportForm(p) {
 /* ------------------------------------------------------------------ admin review */
 routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
-  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>QR tag batches</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make new tag IDs for pre-printed QR tags. Send the spreadsheet to the printer: each row is one tag's ID (print it small under the QR) and the web address to put in its QR code. Whoever scans a new tag first is asked to link it to their pet.</p>
+  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div>
+    <h2>Invite links</h2><div class="card pad stack-sm" id="admInv"><p class="small muted" style="margin:0">Make a one-time sign-up link to reply to a lost-pet post on Nextdoor or Facebook. The first person to sign up with it gets one free engraved QR tag; after that it works as a normal sign-up link. Make a new link for each post.</p>
+    <form id="invf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="flex:1;min-width:200px"><label class="lbl" for="inv1">Note (for you)</label><input class="in" id="inv1" name="note" maxlength="120" placeholder="e.g. Nextdoor: lost beagle, San Carlos"></div><button class="btn primary">Create link</button></form>
+    <div id="invOut"></div><div id="invList" class="stack-sm"></div></div>
+    <h2>QR tag batches</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make new tag IDs for pre-printed QR tags. Send the spreadsheet to the printer: each row is one tag's ID (print it small under the QR) and the web address to put in its QR code. Whoever scans a new tag first is asked to link it to their pet.</p>
     <form id="tbf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="min-width:110px"><label class="lbl" for="tb1">How many</label><input class="in" id="tb1" name="count" type="number" min="1" max="2000" value="100" required></div><div class="field" style="flex:1;min-width:180px"><label class="lbl" for="tb2">Label (for you)</label><input class="in" id="tb2" name="label" placeholder="e.g. Farmers market, Dec"></div><button class="btn primary">Make batch + download</button></form>
     <div id="tbList" class="stack-sm"></div></div>
     <h2>Premium waitlist</h2><div id="admW" class="card pad"></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
@@ -1992,6 +2066,13 @@ routes.admin = async function () {
     btn.disabled = false;
   });
   drawBatches();
+  $("#invf").addEventListener("submit", async (e) => {
+    e.preventDefault(); const d = formData(e.target), btn = e.target.querySelector("button"); btn.disabled = true;
+    try { const r = await S.P.admin.invite(d.note); adminInviteResult(r, d.note); e.target.reset(); adminInvites(); }
+    catch (ex) { toast(ex.message || "Couldn't make the link"); }
+    btn.disabled = false;
+  });
+  adminInvites();
   const wl = await S.P.admin.waitlist().catch(() => []);
   $("#admW").innerHTML = wl.length ? `<p style="margin:0 0 8px"><b>${wl.length}</b> ${wl.length === 1 ? "person wants" : "people want"} Premium.</p><div class="small" style="white-space:pre-line">${wl.map((w) => esc([w.name, w.email, w.neighborhood].filter(Boolean).join(" · "))).join("\n")}</div>` : `<span class="muted">Nobody yet. People join from the "Premium: coming soon" tile.</span>`;
   $("#admF").innerHTML = fb.length ? fb.map((f) => `<div class="card pad stack-sm"><div class="small muted">${esc(f.kind)} · ${esc(f.email || "anonymous")} · ${timeAgo(f.at)} · ${esc(f.page)}</div><div style="white-space:pre-wrap">${esc(f.text)}</div></div>`).join("") : `<div class="card pad muted">No feedback yet.</div>`;

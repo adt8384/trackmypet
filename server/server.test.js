@@ -389,3 +389,34 @@ test("walkers on a walk get alerts for lost pets within about a mile", async () 
   await call("PATCH", "/api/profiles/" + walker.uid, { onWalk: null }, walker.token);
   assert.equal((await call("GET", "/api/profiles", null, walker.token)).body.find((p) => p.id === walker.uid).onWalk, null);
 });
+
+test("one-time invite links: one free tag for the first sign-up, then a normal sign-up", async () => {
+  const mod = await user("mod"), plain = await user("plainjane");
+  assert.equal((await call("POST", "/api/admin/invite", { note: "x" }, plain.token)).status, 403);
+  const r = await call("POST", "/api/admin/invite", { note: "Nextdoor: lost beagle, San Carlos" }, mod.token);
+  assert.equal(r.status, 201);
+  assert.match(r.body.url, /\/i\/[A-Z0-9]{10}$/);
+  const code = r.body.code;
+  assert.equal((await call("GET", "/api/invites/" + code)).body.status, "open");
+  const page = await call("GET", "/i/" + code);
+  assert.match(page.text, /og:title" content="Lost your pet\?/);
+  assert.match(page.text, new RegExp(`#join-${code}`));
+  const a = await call("POST", "/api/auth/signup", { email: "newowner@example.com", password: "correct-horse", displayName: "Nina", neighborhood: "San Carlos", zip: "94070", invite: code.toLowerCase() }, null, { "X-Forwarded-For": "10.9.0.1" });
+  assert.equal(a.status, 201, a.text);
+  assert.equal(a.body.invite.status, "redeemed");
+  const tagId = a.body.invite.tagId;
+  assert.match(tagId, /^TMP-/);
+  const me = (await call("GET", "/api/profiles", null, a.body.token)).body.find((p) => p.id === a.body.uid);
+  assert.equal(me.freeTag.tagId, tagId);
+  assert.equal((await call("GET", "/api/invites/" + code)).body.status, "used");
+  const b = await call("POST", "/api/auth/signup", { email: "second@example.com", password: "correct-horse", displayName: "Sam", neighborhood: "San Carlos", invite: code }, null, { "X-Forwarded-For": "10.9.0.2" });
+  assert.equal(b.status, 201, "a used link still lets people sign up");
+  assert.equal(b.body.invite.status, "used");
+  await call("PATCH", "/api/profiles/" + b.body.uid, { freeTag: { tagId: "TMP-FAKE-FAKE" } }, b.body.token);
+  assert.equal((await call("GET", "/api/profiles", null, b.body.token)).body.find((p) => p.id === b.body.uid).freeTag, undefined, "can't grant yourself a tag");
+  const list = (await call("GET", "/api/admin/invites", null, mod.token)).body;
+  const row = list.find((x) => x.code === code);
+  assert.equal(row.status, "used"); assert.equal(row.email, "newowner@example.com"); assert.equal(row.tagId, tagId);
+  assert.equal((await call("PUT", "/api/tags/" + tagId, { petId: "p1", kind: "id" }, a.body.token)).status, 200, "the reserved tag can be activated");
+  assert.equal((await call("GET", "/api/admin/invites", null, mod.token)).body.find((x) => x.code === code).tagActivated, true);
+});

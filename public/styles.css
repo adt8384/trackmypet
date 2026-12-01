@@ -403,3 +403,8 @@ div.poster-photo{display:grid;place-items:center}
 .walkcard.on{border:2px solid var(--teal)}
 .walkpet{text-decoration:none;color:inherit;flex-wrap:nowrap;gap:10px;align-items:center}
 .walkpet img,.walkpet .ph{width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none}
+
+/* Invite links */
+.joinhero h1{font-size:clamp(26px,5vw,38px);line-height:1.15;margin:0}
+.freetag{border:2px solid var(--green)}
+.invout{border:2px solid var(--teal)}
