@@ -42,8 +42,22 @@ function sameArea(a, b) {
 function petUrl(pet) {
   const base = CFG.publicUrl || location.href.split("#")[0];
   if (pet.tagId) return S.P.mode === "server" ? (CFG.publicUrl || location.origin).replace(/\/$/, "") + "/t/" + encodeURIComponent(pet.tagId) : base + "#scan-" + pet.tagId;
-  return base + "#pet-" + pet.id;
+  return (S.P.mode === "server" && CFG.publicUrl ? CFG.publicUrl.replace(/\/$/, "") + "/" : base) + "#qr-" + pet.id;
 }
+const ICONS = {
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  chat: '<path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/>',
+  share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"/>',
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>',
+  text: '<path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  print: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  heart: '<path d="M12 20s-7-4.4-9-9a5 5 0 019-3 5 5 0 019 3c-2 4.6-9 9-9 9z"/>',
+  pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  hand: '<path d="M7 11V6a1.5 1.5 0 013 0v4M10 10V4.5a1.5 1.5 0 013 0V10M13 10V5.5a1.5 1.5 0 013 0V12M16 9.5a1.5 1.5 0 013 0V14a7 7 0 01-7 7h-1a6 6 0 01-5-2.7L3.5 14a1.5 1.5 0 012.5-1.7L7 14"/>',
+};
+function ico(name, cls) { return `<svg class="ico ${cls || ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`; }
 function speciesIcon() { return `<svg viewBox="0 0 24 24" fill="currentColor"><ellipse cx="7" cy="9" rx="2" ry="2.6"/><ellipse cx="12" cy="6.8" rx="2" ry="2.6"/><ellipse cx="17" cy="9" rx="2" ry="2.6"/><path d="M12 11.5c-3.2 0-5.6 3-5.6 5.2 0 1.8 1.6 2.6 3 2.6 1.1 0 1.6-.6 2.6-.6s1.5.6 2.6.6c1.4 0 3-.8 3-2.6 0-2.2-2.4-5.2-5.6-5.2z"/></svg>`; }
 function photoOrPh(src, cls = "", alt = "") {
   return src && /^data:image\//.test(src) ? `<img class="${cls}" src="${esc(src)}" alt="${esc(alt)}" loading="lazy">` : `<div class="ph ${cls}">${speciesIcon()}</div>`;
@@ -232,7 +246,7 @@ function currentRoute() { return (location.hash || "#feed").slice(1).split("-")[
 function rerender() {
   const r = currentRoute();
   const modalOpen = !$("#modal").hidden && $("#modalBody").children.length;
-  const scanReady = r === "scan" && $("#sm");
+  const scanReady = (r === "scan" || r === "qr") && $("#sm");
   if (modalOpen || STATIC_ROUTES.has(r) || scanReady) { renderRail(); updateBell(); return; }
   const draft = $("#compose") ? $("#compose").value : null, y = window.scrollY;
   const open = $$("details[open][id]").map((d) => d.id);
@@ -243,10 +257,15 @@ function rerender() {
 }
 window.addEventListener("hashchange", () => { closeModal(); S.alertsCache = null; route(); if (currentRoute() !== "post") window.scrollTo(0, 0); });
 
+/* one poster per pet: the newest open lost post wins */
+function openLost() {
+  const seen = new Set();
+  return S.posts.filter((p) => p.type === "lost" && p.status !== "reunited").filter((p) => { const k = p.petId || p.id; if (seen.has(k)) return false; seen.add(k); return true; });
+}
 /* ------------------------------------------------------------------ rail */
 function renderRail() {
   const me = myProfile();
-  const near = S.posts.filter((p) => p.type === "lost" && p.status !== "reunited" && (!me || sameArea(p, me) || S.scope === "all")).slice(0, 4);
+  const near = openLost().filter((p) => (!me || sameArea(p, me) || S.scope === "all")).slice(0, 4);
   const reunited = S.posts.filter((p) => p.status === "reunited" || p.type === "reunited").length;
   $("#rail").innerHTML = `
   <div class="card pad stack-sm">
@@ -282,42 +301,82 @@ function postCard(p) {
   const photo = p.photo || (pet.photos || [])[0];
   const mine = p.authorId === S.me;
   const reunited = p.status === "reunited";
-  const band = reunited ? `<div class="reunitedband">REUNITED — ${esc(p.petName || pet.name || "pet")} is home</div>`
-    : p.type === "lost" ? `<div class="lostband"><span>LOST ${esc(norm(p.species || pet.species || "pet").toUpperCase())}</span>${p.reward ? `<span class="reward">Reward ${esc(p.reward)}</span>` : ""}</div>`
-    : p.type === "found" ? `<div class="foundband">FOUND ${esc(norm(p.species || "pet").toUpperCase())} — owner wanted</div>` : "";
+  const name = p.petName || pet.name || "";
+  const species = norm(p.species || pet.species || "pet");
+  const kind = reunited ? "reunited" : p.type;
+  const flag = reunited ? `<span class="flag reunited">Home safe</span>`
+    : p.type === "lost" ? `<span class="flag lost">Lost ${esc(species)}</span>`
+    : p.type === "found" ? `<span class="flag found">Found ${esc(species)}</span>`
+    : p.type === "sighting" ? `<span class="flag sighting">Sighting</span>` : "";
   const facts = [];
   if (p.type === "lost") {
     if (pet.breed || pet.color) facts.push(["Looks like", [pet.breed, pet.color].filter(Boolean).join(", ")]);
     if (pet.markings) facts.push(["Markings", pet.markings]);
-    if (p.where) facts.push(["Last seen", p.where + (p.when ? " · " + p.when : "")]);
+    if (p.where) facts.push(["Last seen", p.where + (p.when ? ", " + p.when : "")]);
   } else if (p.type === "found" || p.type === "sighting") {
-    if (p.where) facts.push([p.type === "found" ? "Found at" : "Seen at", p.where + (p.when ? " · " + p.when : "")]);
+    if (p.where) facts.push([p.type === "found" ? "Found at" : "Seen at", p.where + (p.when ? ", " + p.when : "")]);
     if (p.description) facts.push(["Description", p.description]);
   }
   const comments = p.comments || [];
-  const typeTag = p.type === "general" ? "" : `<span class="tag ${esc(p.type)}">${esc(p.type)}</span>`;
-  return `<article class="card post" id="post-${esc(p.id)}">
-    <div class="head">${avatar(p.authorId, p.authorName || nameOf(p.authorId))}<div class="who"><b>${esc(p.authorName || nameOf(p.authorId))}</b><span class="small muted">${esc(p.neighborhood || "")}${p.zip ? " " + esc(p.zip) : ""} · ${timeAgo(p.createdAt)}</span></div><span style="margin-left:auto" class="row">${p.sample ? `<span class="small muted">Sample</span>` : ""}${typeTag}</span></div>
-    ${band}
-    ${photo ? photoOrPh(photo, "photo", p.petName || "Pet photo") : ""}
+  const btn = (act, icon, label, extra) => `<button class="act ${extra || ""}" data-act="${act}" data-id="${esc(p.id)}">${ico(icon)}<span>${label}</span></button>`;
+  const caption = name ? name : p.type === "found" ? `Do you know this ${esc(species)}?` : "";
+  return `<article class="post kind-${esc(kind)}" id="post-${esc(p.id)}">
+    <header class="head">${avatar(p.authorId, p.authorName || nameOf(p.authorId))}<div class="who"><b>${esc(p.authorName || nameOf(p.authorId))}</b><span class="small muted">${esc(p.neighborhood || "")} · ${timeAgo(p.createdAt)}${p.sample ? " · sample" : ""}</span></div>${!photo ? flag : ""}</header>
+    ${photo ? `<div class="media">${photoOrPh(photo, "photo", name || "Pet photo")}${flag}${p.type === "lost" && p.reward && !reunited ? `<span class="reward">Reward ${esc(p.reward)}</span>` : ""}${caption ? `<div class="media-cap"><span class="disp">${esc(caption)}</span>${p.type === "lost" && p.where && !reunited ? `<span>${ico("pin")} ${esc(p.where)}</span>` : ""}</div>` : ""}</div>` : ""}
     <div class="body">
-      ${p.type === "lost" || p.petName ? `<h3 style="margin-top:10px">${esc(p.petName || pet.name || "")}</h3>` : ""}
+      ${!photo && name ? `<h3 class="disp">${esc(name)}</h3>` : ""}
       ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
-      ${p.text ? `<p style="margin:8px 0;white-space:pre-wrap">${esc(p.text)}</p>` : ""}
+      ${p.text ? `<p class="text">${esc(p.text)}</p>` : ""}
       ${p.matchSummary ? `<p class="small muted">${esc(p.matchSummary)}</p>` : ""}
     </div>
     <div class="bar">
-      ${p.type === "lost" && !reunited && !mine ? `<button class="btn ghost" data-act="saw" data-id="${esc(p.id)}">I saw this pet</button>` : ""}
-      ${p.type === "found" && !reunited && !mine ? `<button class="btn ghost" data-act="mine" data-id="${esc(p.id)}">This is my pet</button>` : ""}
-      ${(p.type === "lost" || p.type === "found") && !mine ? `<button class="btn ghost" data-act="contact" data-id="${esc(p.id)}">Contact</button>` : ""}
-      ${p.type === "lost" && mine && !reunited ? `<button class="btn ghost" data-act="flyer" data-id="${esc(p.id)}">Print flyer</button><button class="btn ghost" data-act="reunite" data-id="${esc(p.id)}">Mark reunited</button>` : ""}
-      ${p.type === "found" && mine && !reunited ? `<button class="btn ghost" data-act="reunite" data-id="${esc(p.id)}">Owner found</button>` : ""}
-      <button class="btn ghost" data-act="comment" data-id="${esc(p.id)}">Comment${comments.length ? " · " + comments.length : ""}</button>
-      <button class="btn ghost" data-act="share" data-id="${esc(p.id)}">Share</button>
-      ${mine ? `<button class="btn ghost" data-act="delpost" data-id="${esc(p.id)}" style="margin-left:auto">Delete</button>` : ""}
+      ${p.type === "lost" && !reunited && !mine ? btn("saw", "eye", "I saw this pet", "strong") : ""}
+      ${p.type === "found" && !reunited && !mine ? btn("mine", "hand", "This is my pet", "strong") : ""}
+      ${(p.type === "lost" || p.type === "found") && !mine && !reunited ? btn("contact", "phone", "Contact") : ""}
+      ${p.type === "lost" && mine && !reunited ? btn("flyer", "print", "Print flyer") + btn("reunite", "heart", "Mark reunited") : ""}
+      ${p.type === "found" && mine && !reunited ? btn("reunite", "heart", "Owner found") : ""}
+      ${btn("comment", "chat", "Comment" + (comments.length ? ` (${comments.length})` : ""))}
+      ${btn("share", "share", "Share")}
+      ${mine ? btn("delpost", "trash", "Delete", "end") : ""}
     </div>
-    ${comments.length ? `<div class="comments">${comments.slice(-6).map((c) => `<div class="comment">${avatar(c.by, c.name)}<div class="bubble ${c.kind === "sighting" ? "sighting" : ""}"><b>${esc(c.name || "Neighbour")}</b> <span class="small muted">${timeAgo(c.at)}</span>${c.kind === "sighting" ? ` <span class="tag sighting">sighting</span>` : ""}<div>${esc(c.text)}</div>${c.where ? `<div class="small muted">at ${esc(c.where)}</div>` : ""}${c.photo ? photoOrPh(c.photo, "", "Sighting photo").replace("<img ", '<img style="margin-top:6px;border-radius:10px;max-height:220px" ') : ""}</div></div>`).join("")}</div>` : ""}
+    ${comments.length ? `<div class="comments">${comments.slice(-6).map((c) => `<div class="comment">${avatar(c.by, c.name)}<div class="bubble ${c.kind === "sighting" ? "sighting" : ""}"><b>${esc(c.name || "Neighbour")}</b> <span class="small muted">${timeAgo(c.at)}${c.kind === "sighting" ? " · sighting" : ""}</span><div>${esc(c.text)}</div>${c.where ? `<div class="small muted">${ico("pin")} ${esc(c.where)}</div>` : ""}${c.photo ? photoOrPh(c.photo, "", "Sighting photo").replace("<img ", '<img style="margin-top:6px;border-radius:10px;max-height:220px" ') : ""}</div></div>`).join("")}</div>` : ""}
   </article>`;
+}
+
+/* The lamppost board: missing pets as pinned posters. */
+let boardPlayed = false;
+function missingBoard() {
+  const me = myProfile();
+  let lost = openLost();
+  const near = me ? lost.filter((p) => sameArea(p, me)) : [];
+  const local = near.length ? near : lost;
+  if (!local.length) return "";
+  const tilt = [-1.6, 1.2, -0.6, 1.8, -1.2, 0.8];
+  const play = !boardPlayed; boardPlayed = true;
+  return `<section class="board ${play ? "play" : ""}" aria-label="Missing pets">
+    <div class="board-head"><h2 class="disp">Missing ${near.length ? "near you" : "in the neighbourhood"}</h2><span class="small muted">${local.length} ${local.length === 1 ? "pet" : "pets"} · tap a poster to help</span></div>
+    <div class="board-scroll">${local.slice(0, 12).map((p, i) => { const pet = petById(p.petId) || {}; const ph = (pet.photos || [])[0] || p.photo; return `<a class="poster" href="#post-${esc(p.id)}" style="--r:${tilt[i % tilt.length]}deg;--i:${i}">
+      <span class="poster-band">LOST ${esc(norm(p.species || pet.species || "pet").toUpperCase())}</span>
+      ${photoOrPh(ph, "poster-photo", p.petName || "Pet")}
+      <span class="poster-name disp">${esc(p.petName || pet.name || "Unknown")}</span>
+      <span class="poster-where">${esc(p.where || p.neighborhood || "")}</span>
+      <span class="poster-when">${timeAgo(p.createdAt)}${p.reward ? ` · <b>Reward ${esc(p.reward)}</b>` : ""}</span>
+    </a>`; }).join("")}</div>
+  </section>`;
+}
+
+function guestHero() {
+  const pics = S.pets.filter((p) => (p.photos || []).length).slice(0, 3);
+  const reunited = S.posts.filter((p) => p.status === "reunited").length;
+  return `<section class="welcome">
+    <div class="welcome-copy">
+      <h1 class="disp">Lost a pet? Your neighbours can help bring them home.</h1>
+      <p>Alert everyone nearby in seconds, identify a found pet from a photo, and print a flyer with a QR code that reaches you straight away.</p>
+      <div class="row"><a class="btn red lg" href="#lost">Report a lost pet</a><a class="btn primary lg" href="#found">I found a pet</a></div>
+      <p class="small muted">Free for everyone. <a href="#signup">Create an account</a> to register your own pets${reunited ? `. ${reunited} reunited so far` : ""}.</p>
+    </div>
+    <div class="welcome-art" aria-hidden="true">${pics.map((p, i) => `<figure class="snap s${i}">${photoOrPh(p.photos[0], "", "")}<figcaption class="disp">${esc(p.name)}</figcaption></figure>`).join("")}</div>
+  </section>`;
 }
 
 routes.feed = function () {
@@ -325,10 +384,12 @@ routes.feed = function () {
   const list = visiblePosts();
   const types = [["all", "All"], ["lost", "Lost"], ["found", "Found"], ["sighting", "Sightings"], ["reunited", "Reunited"], ["general", "Posts"]];
   $("#view").innerHTML = `<div class="stack">
-    <div class="card pad stack-sm">
+    ${S.P.auth && !S.me ? guestHero() : ""}
+    ${S.filter === "all" && !S.q ? missingBoard() : ""}
+    <div class="card pad stack-sm composer-card">
       <div class="composer">${avatar(S.me, me ? me.displayName : "?")}<textarea id="compose" rows="1" placeholder="Share a sighting or ask your neighbours…"></textarea></div>
       <div class="row between">
-        <div class="row"><a class="btn sm red" href="#lost">Lost pet</a><a class="btn sm" href="#found">Found pet</a><button class="btn sm" id="sightBtn">Sighting</button></div>
+        <div class="row"><a class="btn sm red" href="#lost">Lost pet</a><a class="btn sm" href="#found">Found pet</a><button class="btn sm" id="sightBtn">${ico("eye")} Sighting</button></div>
         <button class="btn sm primary" id="postBtn">Post</button>
       </div>
     </div>
@@ -337,9 +398,9 @@ routes.feed = function () {
       <select class="in" id="scope" style="width:auto;min-height:36px;padding:4px 10px;font-size:14px" aria-label="Area"><option value="near" ${S.scope === "near" ? "selected" : ""}>${esc((me && me.neighborhood) || "My area")}</option><option value="all" ${S.scope === "all" ? "selected" : ""}>Everywhere</option></select>
     </div>
     ${S.P.auth && S.persistent === false ? `<div class="banner warn small"><b>Test server:</b> no database is connected yet, so accounts and posts are erased whenever the server restarts.</div>` : ""}
-    ${S.P.auth && !S.me ? `<div class="banner info row between"><span><b>Welcome to TrackMyPet.</b> Create a free account to post, register your pets and get alerts near you.</span><span class="row"><a class="btn sm primary" href="#signup">Sign up</a><a class="btn sm" href="#login">Log in</a></span></div>` : !me ? `<div class="banner info">Set your neighbourhood and contact details so you get local alerts and owners can reach you. <a href="#profile">Set up profile</a></div>` : ""}
+    ${S.P.auth && !S.me ? "" : !me ? `<div class="banner info">Set your neighbourhood and contact details so you get local alerts and owners can reach you. <a href="#profile">Set up profile</a></div>` : ""}
     ${S.loaded.posts && !S.posts.length && S.canWrite ? `<div class="card pad stack-sm"><h3>Empty neighbourhood</h3><p class="small muted" style="margin:0">Load a sample San Carlos neighbourhood (9 illustrated pets, lost and found posts, sightings) to try matching, flyers and alerts. You can delete the posts later.</p><button class="btn primary sm" id="seedBtn">Load sample neighbourhood</button></div>` : ""}
-    ${list.length ? list.map(postCard).join("") : `<div class="card empty">${speciesIcon()}<p><b>Nothing here yet.</b><br>${S.loaded.posts ? "Posts from your neighbourhood will appear here." : "Loading posts…"}</p></div>`}
+    ${list.length ? list.map(postCard).join("") : `<div class="card empty">${speciesIcon()}<p><b>${S.loaded.posts ? "All quiet nearby." : "Loading posts…"}</b><br>${S.loaded.posts ? "No lost or found pets match. Try Everywhere, or post a sighting." : ""}</p></div>`}
   </div>`;
   $$("[data-f]").forEach((b) => b.addEventListener("click", () => { S.filter = b.dataset.f; route(); }));
   $("#scope").addEventListener("change", (e) => { S.scope = e.target.value; route(); });
@@ -473,11 +534,12 @@ function claimFound(p) {
 }
 
 function contactBlock(c, subject, name) {
-  if (!c || (!c.phone && !c.email)) return `<p class="muted small">This person chose not to show contact details. Use “I saw this pet” or comments — they are alerted instantly.</p>`;
-  return `<div class="stack-sm">
-    ${c.phone ? `<div class="card pad"><div class="small muted">Phone</div><div style="font-size:22px;font-weight:800" class="nowrap">${esc(c.phone)}</div><div class="row" style="margin-top:8px"><a class="btn primary sm" href="${esc(smsHref(c.phone, subject))}">Text</a><a class="btn sm" href="${esc(telHref(c.phone))}">Call</a></div></div>` : ""}
-    ${c.email ? `<div class="card pad"><div class="small muted">E-mail</div><div style="font-size:18px;font-weight:700;overflow-wrap:anywhere">${esc(c.email)}</div><div class="row" style="margin-top:8px"><a class="btn primary sm" href="${esc(mailHref(c.email, subject, "Hi " + (name || "") + ",\n\n"))}">E-mail</a></div></div>` : ""}
-    <p class="small muted">If the buttons don't open your phone's apps here, copy the number or address above.</p></div>`;
+  if (!c || (!c.phone && !c.email)) return `<p class="muted small">This owner chose not to share a phone number or e-mail. Send them a message here and they'll get it straight away.</p>`;
+  return `<div class="reach">
+    ${c.phone ? `<a class="reach-btn call" href="${esc(telHref(c.phone))}">${ico("phone")}<span><b>Call</b><small>${esc(c.phone)}</small></span></a>
+    <a class="reach-btn text" href="${esc(smsHref(c.phone, subject))}">${ico("text")}<span><b>Text</b><small>${esc(c.phone)}</small></span></a>` : ""}
+    ${c.email ? `<a class="reach-btn mail" href="${esc(mailHref(c.email, subject, "Hi " + (name || "") + ",\n\n"))}">${ico("mail")}<span><b>E-mail</b><small>${esc(c.email)}</small></span></a>` : ""}
+  </div>`;
 }
 
 function contactSheet(p) {
@@ -810,11 +872,55 @@ function finderMessage(pet, postId) {
 }
 
 /* ------------------------------------------------------------------ QR scan landing */
+/* What a finder sees after scanning a tag or a pet's QR code: who the pet is, then one tap to reach the owner. */
+function finderView(pet, scanned) {
+  const c = pet.contact || {};
+  const reach = { phone: c.showPhone !== false ? c.phone : "", email: c.showEmail !== false ? c.email : "" };
+  const photo = (pet.photos || [])[0];
+  $("#view").innerHTML = `<div class="finder">
+    <div class="finder-top">
+      <div class="finder-photo">${photoOrPh(photo, "", pet.name)}</div>
+      <h1 class="disp">You found ${esc(pet.name)}!</h1>
+      <p>${pet.status === "lost" ? `<b>${esc(pet.name)}'s family is searching for them.</b> ` : ""}${scanned ? "We've just let the owner know this tag was scanned." : "Thank you for helping."} Reach them now:</p>
+      ${contactBlock(reach, `I found ${pet.name} (TrackMyPet)`, c.name)}
+      ${pet.markings ? `<p class="small muted">${esc(pet.markings)}</p>` : ""}
+    </div>
+    <div class="card pad stack">
+      <h2 class="disp">Tell the owner where you are</h2>
+      <form id="sm" class="stack">
+        <div class="field"><label class="lbl" for="s1">Where are you?</label><div class="row" style="flex-wrap:nowrap"><input class="in" id="s1" name="where" required placeholder="Address, cross streets or landmark"><button type="button" class="btn sm" id="s1loc" style="flex:none">${ico("pin")} Use my location</button></div></div>
+        <div class="field"><label class="lbl" for="s2">Message</label><textarea class="in" id="s2" name="text">I have ${esc(pet.name)} with me and they're safe.</textarea></div>
+        <div class="grid2"><div class="field"><label class="lbl" for="s3">Your phone</label><input class="in" id="s3" name="phone" type="tel" autocomplete="tel"></div><div class="field"><label class="lbl" for="s4">Your e-mail</label><input class="in" id="s4" name="email" type="email" autocomplete="email"></div></div>
+        <button class="btn primary lg">Send to ${esc(pet.name)}'s owner</button>
+      </form>
+    </div>
+    <p class="small muted" style="text-align:center">No app or account needed. TrackMyPet tags help lost pets get home.</p>
+  </div>`;
+  $("#s1loc").onclick = async () => {
+    const p = window.Native ? await Native.locate() : null;
+    if (!p) { toast("Location isn't available here. Type the street or a landmark instead."); return; }
+    $("#s1").value = `${p.lat}, ${p.lng} (GPS) https://maps.google.com/?q=${p.lat},${p.lng}`;
+  };
+  $("#sm").addEventListener("submit", async (e) => {
+    e.preventDefault(); const d = formData(e.target);
+    const ok = await guard(() => notify(pet.ownerId, { kind: scanned ? "qr" : "found", title: `Message about ${pet.name} from the person who found them`, body: `${d.text} At: ${d.where}`, petId: pet.id, fromName: "Finder", fromPhone: d.phone, fromEmail: d.email }), "Sent. Thank you!", { guest: true });
+    if (ok) e.target.innerHTML = `<div class="banner ok"><b>Sent.</b> ${esc(pet.name)}'s owner has your message${d.phone || d.email ? " and how to reach you" : ""}.</div>`;
+  });
+}
+
+// A pet's printed QR code (flyer, print-your-own tags) opens the finder page and tells the owner.
+routes.qr = function (petId) {
+  const pet = petById(petId);
+  if (!pet) { $("#view").innerHTML = `<div class="card pad">${S.loaded.pets ? "This QR code isn't linked to a pet any more." : "Looking up this pet…"}</div>`; return; }
+  let first = true; try { first = !sessionStorage.getItem("qr_" + petId); sessionStorage.setItem("qr_" + petId, "1"); } catch (e) { /* ignore */ }
+  if (first && pet.ownerId !== S.me) notify(pet.ownerId, { kind: "qr", title: `Someone just scanned ${pet.name}'s QR code`, body: "If they send a message or their location, you'll see it here.", petId: pet.id }).catch(() => {});
+  finderView(pet, true);
+};
+
 routes.scan = function (tagId) {
   const tag = S.tags.find((t) => t.id === tagId);
   const pet = tag ? petById(tag.petId) : null;
   if (!pet) { $("#view").innerHTML = `<div class="card pad">${S.loaded.tags && S.loaded.pets ? "This tag isn't linked to a pet yet." : "Looking up this tag…"}</div>`; return; }
-  const c = pet.contact || {};
   const key = "scan_" + tagId;
   let first = true; try { first = !sessionStorage.getItem(key); sessionStorage.setItem(key, "1"); } catch (e) { /* ignore */ }
   if (first && S.canWrite && pet.ownerId !== S.me && S.P.mode !== "server") {
@@ -822,22 +928,7 @@ routes.scan = function (tagId) {
     S.P.update("tags", tag.id, { scans }).catch(() => {});
     notify(pet.ownerId, { kind: "qr", title: `${pet.name}'s tag was just scanned`, body: "Someone scanned the QR code on the collar. If they send a message you'll see it here.", petId: pet.id }).catch(() => {});
   }
-  $("#view").innerHTML = `<div class="stack">
-    <div class="card hero"><div class="gallery">${(pet.photos || []).map((u) => `<img src="${esc(u)}" alt="${esc(pet.name)}">`).join("") || `<div class="ph" style="aspect-ratio:1;width:100%">${speciesIcon()}</div>`}</div>
-    <div class="pad stack-sm"><h1>Hi! I'm ${esc(pet.name)}.</h1><p style="margin:0">Thank you for scanning my tag. ${pet.status === "lost" ? "<b>My family is looking for me.</b>" : "I might have wandered off."} My owner was just notified.</p>
-    ${pet.markings ? `<p class="small muted" style="margin:0">${esc(pet.markings)}</p>` : ""}</div></div>
-    <div class="card pad stack"><h2>Send my owner a message</h2>
-      <form id="sm" class="stack"><div class="field"><label class="lbl" for="s1">Where are we?</label><input class="in" id="s1" name="where" required placeholder="Address, cross streets or landmark"></div>
-      <div class="field"><label class="lbl" for="s2">Message</label><textarea class="in" id="s2" name="text">I have ${esc(pet.name)} with me and they're safe.</textarea></div>
-      <div class="grid2"><div class="field"><label class="lbl" for="s3">Your phone</label><input class="in" id="s3" name="phone" type="tel"></div><div class="field"><label class="lbl" for="s4">Your e-mail</label><input class="in" id="s4" name="email" type="email"></div></div>
-      <button class="btn primary">Notify owner</button></form>
-      ${contactBlock({ phone: c.showPhone ? c.phone : "", email: c.showEmail ? c.email : "" }, `I found ${pet.name}`, c.name)}
-    </div></div>`;
-  $("#sm").addEventListener("submit", async (e) => {
-    e.preventDefault(); const d = formData(e.target);
-    const ok = await guard(() => notify(pet.ownerId, { kind: "qr", title: `Message from the person who scanned ${pet.name}'s tag`, body: `${d.text} — at ${d.where}`, petId: pet.id, fromName: "Finder", fromPhone: d.phone, fromEmail: d.email }), "Owner notified — thank you!", { guest: true });
-    if (ok) e.target.innerHTML = `<div class="banner ok">Sent. ${esc(pet.name)}'s owner has your message${d.phone || d.email ? " and contact details" : ""}.</div>`;
-  });
+  finderView(pet, true);
 };
 
 /* ------------------------------------------------------------------ alerts */

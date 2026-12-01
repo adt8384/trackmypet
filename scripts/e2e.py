@@ -48,7 +48,7 @@ with sync_playwright() as p:
     page.uncheck("#lf input[name=flyer]")
     page.click("#lfGo"); page.wait_for_timeout(2000)
     shot(page, "03-lost-post")
-    assert page.locator(".lostband").count() >= 1
+    assert page.locator(".flag.lost").count() >= 1 and page.locator(".poster").count() >= 1, "lost flag + poster board"
     # found flow (no AI key → detail matching)
     page.goto(BASE + "/#found"); page.wait_for_timeout(500)
     page.set_input_files("#ff input[type=file]", "/tmp/found.jpg"); page.wait_for_timeout(400)
@@ -76,8 +76,8 @@ with sync_playwright() as p:
     m.on("pageerror", lambda e: errors.append("mobile pageerror: " + str(e)))
     m.goto(BASE + "/t/" + tag_id); m.wait_for_timeout(1800)
     shot(m, "08-scan-mobile")
-    m.fill("#s1", "Laurel St & Olive St"); m.click("#sm button"); m.wait_for_timeout(1200)
-    assert m.locator("text=Sent.").count() == 1, "guest message sent"
+    m.fill("#s1", "Laurel St & Olive St"); m.click("#sm button.primary"); m.wait_for_timeout(1200)
+    assert m.locator(".banner.ok").count() == 1, "guest message sent"
     m.goto(BASE + "/#feed"); m.wait_for_timeout(1500); shot(m, "09-feed-mobile")
     # owner sees scan alert + the guest's message
     page.reload(); page.wait_for_timeout(1500); page.goto(BASE + "/#alerts"); page.wait_for_timeout(1500)

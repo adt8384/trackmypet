@@ -210,3 +210,132 @@ table.t tr.total td{font-weight:800;border-bottom:0}
 .authtabs button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
 .err{color:var(--red);font-size:14px;font-weight:600}
 #loginTop{background:var(--teal);color:var(--on-teal);border:0}
+
+/* =====================================================================
+   v2 look — the lamppost board
+   One bold idea: lost pets appear as pinned LOST posters. Everything else
+   is calm: big pet photos, rounded friendly display type (Fredoka) for pet
+   names and headings, plain icon actions, and a finder page whose first
+   job is "reach the owner in one tap".
+   ===================================================================== */
+:root{--disp:"Fredoka","Figtree",system-ui,sans-serif;--paper:light-dark(#fffdf6,#1f2628);--board:light-dark(#e9eff2,#162024);--radius-lg:22px}
+.disp{font-family:var(--disp);font-weight:600;letter-spacing:-.01em}
+h1,h2{font-family:var(--disp);font-weight:600;letter-spacing:-.015em}
+h1{font-size:clamp(30px,3.6vw,40px)}
+.ico{width:20px;height:20px;flex:none;vertical-align:-4px}
+.btn .ico{width:18px;height:18px}
+.btn.lg{min-height:52px;padding:0 24px;font-size:17px}
+.btn:active,.act:active,.reach-btn:active{transform:scale(.98)}
+.card{border-radius:var(--radius-lg);box-shadow:0 1px 0 var(--line),0 8px 24px -18px rgb(7 59 76/.35)}
+
+/* posts */
+.post{background:var(--card);border-radius:var(--radius-lg);overflow:hidden;box-shadow:0 1px 0 var(--line),0 10px 30px -22px rgb(7 59 76/.45)}
+.post .head{padding:14px 16px 12px}
+.post .head .flag{margin-left:auto}
+.media{position:relative;margin:0 12px;border-radius:16px;overflow:hidden;background:var(--bg)}
+.media .photo{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+.media .flag{position:absolute;top:12px;left:12px}
+.media .reward{position:absolute;top:12px;right:12px;font-size:14px;padding:6px 12px;box-shadow:0 4px 14px -6px rgb(0 0 0/.4)}
+.media-cap{position:absolute;left:0;right:0;bottom:0;padding:48px 18px 14px;background:linear-gradient(to top,rgb(4 30 38/.78),rgb(4 30 38/0));color:#fff;display:flex;flex-direction:column;gap:2px}
+.media-cap .disp{font-size:32px;line-height:1.05;text-shadow:0 2px 12px rgb(0 0 0/.3)}
+.media-cap span:not(.disp){font-size:14.5px;opacity:.95}
+.media-cap .ico{width:16px;height:16px;vertical-align:-3px}
+.flag{display:inline-flex;align-items:center;height:30px;padding:0 12px;border-radius:999px;font-weight:800;font-size:13.5px;letter-spacing:.02em;text-transform:capitalize;white-space:nowrap}
+.flag.lost{background:var(--red);color:#fff;text-transform:uppercase}
+.flag.found{background:var(--yellow);color:#111;text-transform:uppercase}
+.flag.sighting{background:var(--teal-bg);color:var(--teal-ink)}
+.flag.reunited{background:var(--green);color:#fff}
+.post .body{padding:12px 18px 4px}
+.post .body h3{margin:4px 0 6px;font-size:24px}
+.post .text{margin:8px 0;white-space:pre-wrap;font-size:16px}
+.post .facts{margin:4px 0 8px}
+.post.kind-lost .media{box-shadow:0 0 0 3px var(--red)}
+.post.kind-reunited .media .photo{filter:saturate(1.05)}
+.post .bar{display:flex;gap:2px;padding:6px 8px 8px;border-top:1px solid var(--line);margin-top:8px;flex-wrap:wrap}
+.act{display:inline-flex;align-items:center;gap:7px;min-height:42px;padding:0 12px;border:0;background:transparent;border-radius:12px;font-weight:700;font-size:14.5px;color:var(--muted);cursor:pointer}
+.act:hover{background:var(--bg);color:var(--ink)}
+.act.strong{color:var(--teal-ink)}
+.act.end{margin-left:auto}
+.composer-card{padding:14px 16px}
+
+/* the lamppost board */
+.board{background:var(--board);border-radius:var(--radius-lg);padding:16px 0 18px;position:relative;overflow:hidden}
+.board-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:0 18px 10px;flex-wrap:wrap}
+.board-head h2{font-size:24px;margin:0}
+.board-scroll{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:14px 18px 8px;scrollbar-width:none}
+.board-scroll::-webkit-scrollbar{display:none}
+.poster{flex:0 0 168px;scroll-snap-align:start;background:var(--paper);color:var(--ink);text-decoration:none;border-radius:6px;padding:0 0 12px;transform:rotate(var(--r));box-shadow:0 2px 0 rgb(0 0 0/.06),0 14px 22px -14px rgb(7 59 76/.55);position:relative;display:flex;flex-direction:column;transition:transform .2s}
+.poster::before{content:"";position:absolute;top:-7px;left:50%;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ff8a7a,var(--red) 60%);box-shadow:0 2px 3px rgb(0 0 0/.35);z-index:2}
+.poster:hover,.poster:focus-visible{transform:rotate(0) translateY(-3px)}
+.poster-band{background:var(--red);color:#fff;font-weight:800;font-size:13px;letter-spacing:.06em;text-align:center;padding:6px 4px;border-radius:6px 6px 0 0}
+.poster-photo{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+div.poster-photo{display:grid;place-items:center}
+.poster-name{font-size:22px;line-height:1.1;padding:8px 10px 0}
+.poster-where{font-size:13px;padding:2px 10px 0;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.poster-when{font-size:12.5px;padding:4px 10px 0;color:var(--muted)}
+.poster-when b{color:var(--ink)}
+.board.play .poster{animation:pinup .55s cubic-bezier(.2,.9,.3,1.2) both;animation-delay:calc(var(--i)*70ms)}
+@keyframes pinup{from{opacity:0;transform:translateY(-18px) rotate(calc(var(--r) - 6deg))}to{opacity:1;transform:rotate(var(--r))}}
+
+/* guest welcome */
+.welcome{display:grid;gap:20px;align-items:center;background:var(--chrome-soft);border-radius:var(--radius-lg);padding:28px 28px 24px;overflow:hidden}
+.welcome h1{font-size:clamp(30px,3.4vw,42px);line-height:1.05;margin-bottom:12px}
+.welcome p{margin:0 0 16px;font-size:17px;max-width:46ch}
+.welcome .small{margin-top:12px}
+.welcome-art{position:relative;height:250px}
+.snap{position:absolute;width:150px;margin:0;background:var(--paper);padding:8px 8px 6px;border-radius:6px;box-shadow:0 14px 26px -14px rgb(7 59 76/.6)}
+.snap img,.snap .ph{width:134px;height:134px;object-fit:cover;border-radius:3px;display:block}
+.snap figcaption{font-size:18px;text-align:center;padding-top:4px;color:var(--ink)}
+.snap.s0{left:4%;top:28px;transform:rotate(-7deg)}
+.snap.s1{left:34%;top:0;transform:rotate(4deg);z-index:2}
+.snap.s2{left:58%;top:58px;transform:rotate(-2deg)}
+
+/* reach the owner */
+.reach{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0 4px}
+.reach-btn{display:flex;align-items:center;gap:12px;min-height:64px;padding:10px 16px;border-radius:16px;text-decoration:none;color:#fff;background:var(--chrome);font-weight:700}
+.reach-btn .ico{width:24px;height:24px}
+.reach-btn span{display:flex;flex-direction:column;line-height:1.2;min-width:0}
+.reach-btn b{font-size:17px}
+.reach-btn small{font-size:13px;font-weight:500;opacity:.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reach-btn.call{background:var(--green)}
+.reach-btn.text{background:var(--teal);color:var(--on-teal)}
+.reach-btn.mail{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 2px var(--line)}
+
+/* finder page */
+.finder{max-width:620px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.finder-top{text-align:center;padding:8px 4px 0}
+.finder-photo{width:168px;height:168px;margin:6px auto 14px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 6px var(--card),0 0 0 10px var(--teal),0 18px 30px -16px rgb(7 59 76/.6)}
+.finder-photo img,.finder-photo .ph{width:100%;height:100%;object-fit:cover}
+.finder h1{font-size:clamp(32px,6vw,44px);margin-bottom:8px}
+.finder-top p{font-size:17px;margin:0 auto 14px;max-width:44ch}
+.finder .reach{text-align:left}
+.finder h2{font-size:24px}
+
+/* nav + mobile tabs */
+.nav a{border-radius:14px}
+.nav a.on{box-shadow:none;background:var(--teal-bg)}
+@media(max-width:760px){
+  .welcome{grid-template-columns:minmax(0,1fr);padding:22px 18px}
+  .welcome-art{height:190px;order:-1}
+  .snap{width:120px}.snap img,.snap .ph{width:104px;height:104px}
+  .tabs{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));border-radius:22px;border:1px solid var(--line);box-shadow:0 12px 30px -10px rgb(7 59 76/.45);padding-bottom:0}
+  .tabs a.mid svg{width:34px;height:34px;margin-top:-14px;filter:drop-shadow(0 6px 10px rgb(239 43 45/.4))}
+  .media{margin:0}
+  .media-cap .disp{font-size:28px}
+  .poster{flex-basis:148px}
+  .act span{display:none}.act.strong span{display:inline}
+  .shell{padding-bottom:110px}
+}
+@media(prefers-reduced-motion:reduce){.board.play .poster{animation:none}.poster{transition:none}}
+/* hero adapts to its column, not the viewport */
+.welcome{container-type:inline-size;grid-template-columns:minmax(0,1fr)}
+.welcome .row{display:flex;flex-wrap:wrap;gap:10px}
+.welcome .row .btn{flex:0 0 auto}
+.welcome-art{order:-1;height:200px}
+@container (min-width:760px){.welcome-art{order:0;height:250px}}
+.welcome h1{max-width:18ch}
+@supports (container-type:inline-size){.welcome>*{min-width:0}}
+.wel-grid{display:contents}
+.post.kind-lost .media{box-shadow:none}
+.post.kind-lost .media::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 4px var(--red);pointer-events:none}
+@media(max-width:760px){.media{border-radius:0}}
