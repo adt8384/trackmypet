@@ -235,6 +235,7 @@ function attributeScore(found, pet) {
 async function notify(to, data) {
   if (!to) return;
   const doc = Object.assign({ to, from: S.me || "guest", read: false, createdAt: now() }, data);
+  if (S.me && to === S.me) { delete doc.fromPhone; delete doc.fromEmail; } // testing with your own pet: nothing to show yourself
   if (!S.me && S.P.guestNotify) return S.P.guestNotify(doc);
   await S.P.add("notifications", doc);
 }
@@ -624,7 +625,8 @@ function sightingForm(p) {
     <div class="field"><label class="lbl" for="w3">Details</label><textarea class="in" id="w3" name="text" placeholder="Direction heading, behaviour, is someone holding them?"></textarea></div>
     ${pickerHtml("Photo (optional)")}
     ${pinField("sf")}
-    <div class="grid2"><div class="field"><label class="lbl" for="w4">Your phone</label><input class="in" id="w4" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="w5">Your e-mail</label><input class="in" id="w5" name="email" type="email" value="${esc(me.email || "")}"></div></div>
+    <div class="grid2"><div class="field"><label class="lbl" for="w4">Your phone</label><input class="in" id="w4" name="phone" type="tel" placeholder="optional"></div><div class="field"><label class="lbl" for="w5">Your e-mail</label><input class="in" id="w5" name="email" type="email" placeholder="optional"></div></div>
+    ${contactNote()}
     <button class="btn primary">Send sighting to owner</button></form>`, (root) => {
     const photos = photoPicker($(".photo-field", root), 1);
     bindPin("sf");
@@ -644,7 +646,8 @@ function claimFound(p) {
   const me = myProfile() || {};
   openModal("Is this your pet?", `<form id="cl" class="stack"><p>We'll alert the finder and share your contact details with them.</p>
     <div class="field"><label class="lbl" for="c1">Message to the finder</label><textarea class="in" id="c1" name="text" required placeholder="Describe a detail only the owner would know (collar colour, a scar, a nickname they respond to)."></textarea></div>
-    <div class="grid2"><div class="field"><label class="lbl" for="c2">Your phone</label><input class="in" id="c2" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="c3">Your e-mail</label><input class="in" id="c3" name="email" type="email" value="${esc(me.email || "")}"></div></div>
+    <div class="grid2"><div class="field"><label class="lbl" for="c2">Your phone</label><input class="in" id="c2" name="phone" type="tel" placeholder="optional"></div><div class="field"><label class="lbl" for="c3">Your e-mail</label><input class="in" id="c3" name="email" type="email" placeholder="optional"></div></div>
+    ${contactNote()}
     <button class="btn primary">Alert the finder</button></form>`, () => {
     $("#cl").addEventListener("submit", async (e) => {
       e.preventDefault(); const d = formData(e.target);
@@ -654,6 +657,19 @@ function claimFound(p) {
   });
 }
 
+/* The person writing chooses whether to share their own number/e-mail: never pre-filled. */
+function contactNote() {
+  const me = myProfile() || {};
+  const has = me.phone || me.email || S.email;
+  return `<p class="small muted contactnote" style="margin:-4px 0 0">Only shared with the person you're writing to, if you fill them in.${has ? ` <button type="button" class="btn sm ghost" data-fillmine>Use my profile's</button>` : ""}</p>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-fillmine]"); if (!b) return;
+  const f = b.closest("form"), me = myProfile() || {};
+  const ph = f && f.querySelector('[name="phone"]'), em = f && f.querySelector('[name="email"]');
+  if (ph && !ph.value) ph.value = me.phone || "";
+  if (em && !em.value) em.value = me.email || S.email || "";
+});
 function contactBlock(c, subject, name) {
   if (!c || (!c.phone && !c.email)) return `<p class="muted small">This owner chose not to share a phone number or e-mail. Send them a message here and they'll get it straight away.</p>`;
   return `<div class="reach">
@@ -679,7 +695,8 @@ function messageFormHtml(k) {
   const me = myProfile() || {};
   return `<form id="${k}f" class="stack-sm">
     <div class="field"><label class="lbl" for="${k}1">Message</label><textarea class="in" id="${k}1" name="text" rows="3" required maxlength="1000" placeholder="e.g. I think I saw her near the library about 20 minutes ago."></textarea></div>
-    <div class="grid2"><div class="field"><label class="lbl" for="${k}2">Your phone (optional)</label><input class="in" id="${k}2" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="${k}3">Your e-mail (optional)</label><input class="in" id="${k}3" name="email" type="email" value="${esc(me.email || S.email || "")}"></div></div>
+    <div class="grid2"><div class="field"><label class="lbl" for="${k}2">Your phone</label><input class="in" id="${k}2" name="phone" type="tel" placeholder="optional"></div><div class="field"><label class="lbl" for="${k}3">Your e-mail</label><input class="in" id="${k}3" name="email" type="email" placeholder="optional"></div></div>
+    ${contactNote()}
     <button class="btn primary" style="align-self:flex-start">Send message</button>
   </form>`;
 }
@@ -918,7 +935,8 @@ routes.found = function () {
       ${pinField("ff")}
       <div class="grid2"><div class="field"><label class="lbl" for="f4">Neighbourhood</label><input class="in" id="f4" name="neighborhood" value="${esc(me.neighborhood || "")}"></div><div class="field"><label class="lbl" for="f5">ZIP / postcode</label><input class="in" id="f5" name="zip" value="${esc(me.zip || "")}"></div></div>
       <div class="field"><label class="lbl" for="f6">Is the pet with you now?</label><select class="in" id="f6" name="custody"><option value="with me">Yes, safe with me</option><option value="seen only">No, just seen</option><option value="at shelter/vet">Taken to a shelter or vet</option></select></div>
-      <div class="grid2"><div class="field"><label class="lbl" for="f7">Your phone</label><input class="in" id="f7" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="f8">Your e-mail</label><input class="in" id="f8" name="email" type="email" value="${esc(me.email || "")}"></div></div>
+      <div class="grid2"><div class="field"><label class="lbl" for="f7">Your phone</label><input class="in" id="f7" name="phone" type="tel" placeholder="optional"></div><div class="field"><label class="lbl" for="f8">Your e-mail</label><input class="in" id="f8" name="email" type="email" placeholder="optional"></div></div>
+    ${contactNote()}
       <label class="check"><input type="checkbox" name="post" checked> Also post a "found" alert to the Paw Feed</label>
       <label class="check"><input type="checkbox" name="contactPublic"> Show my phone and e-mail on this post. <span class="muted">Leave off and neighbours message you privately in the app, which keeps your number away from scammers.</span></label>
       <button class="btn primary" id="ffGo">Search the pet database</button>
@@ -1002,6 +1020,7 @@ function renderMatches(out, rows, alerts, usedAI, desc, postId) {
   out.innerHTML = `<div class="card pad stack">
     <div class="row between"><h2>${alerts.length ? `${alerts.length} owner${alerts.length > 1 ? "s" : ""} alerted` : "No strong match yet"}</h2>${postId ? `<a class="btn sm" href="#post-${esc(postId)}">View your found post</a>` : ""}</div>
     ${desc && desc.summary ? `<p class="small muted" style="margin:0">What the matcher saw: ${esc(desc.summary)}</p>` : ""}
+    ${usedAI && !alerts.length ? `<div class="banner info small">${rows.length ? `Closest: <b>${esc(rows[0].pet.name)}</b> at <b>${rows[0].score}%</b>. Owners are alerted automatically at ${MATCH_THRESHOLD}% or more; tap “Alert owner” if you think it's them.` : "No registered pets of that species have photos to compare yet."} Tip: a clear, well-lit photo of the face and body side-on scores best.</div>` : ""}
     ${!usedAI ? `<div class="banner info small">Photo AI isn't available in this view, so these are detail-based suggestions. No owners were auto-alerted — tap “Alert owner” if one looks right.</div>` : ""}
     ${alerts.length && alerts.every((a) => a.pet.ownerId === S.me) ? `<div class="banner ok small">This looks like your own pet (${MATCH_THRESHOLD}%+ match). We sent the alert to you, so check your bell to see what an owner receives.</div>` : alerts.length ? `<div class="banner ok small">Owners of matches scoring ${MATCH_THRESHOLD}%+ were notified with your photo and contact details. They'll reach out — keep the pet safe and give them water.</div>` : `<div class="banner info small">We didn't find a ${MATCH_THRESHOLD}%+ match. Your found alert is live for the neighbourhood, and new lost reports are checked against it automatically.</div>`}
     ${rows.length ? rows.map((r) => `<div class="match">${photoOrPh((r.pet.photos || [])[0], "", r.pet.name)}<div><b>${esc(r.pet.name)}</b> <span class="tag ${r.pet.status === "lost" ? "lost" : "home"}">${r.pet.status === "lost" ? "reported lost" : "registered"}</span><div class="small muted">${esc([r.pet.breed, r.pet.color].filter(Boolean).join(" · "))}</div><div class="small">${esc(r.reason)}</div><div class="meter" style="margin-top:6px"><i style="width:${r.score}%"></i></div></div><div style="text-align:right"><div class="score ${r.score >= MATCH_THRESHOLD ? "hi" : "mid"}">${r.score}%</div>${r.pet.ownerId === S.me && alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Your pet · alert sent to you</span>` : r.pet.ownerId === S.me ? `<span class="small" style="color:var(--teal-ink);font-weight:700">Your pet</span>` : alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Alerted</span>` : `<button class="btn sm" data-alert="${esc(r.pet.id)}">Alert owner</button>`}</div></div>`).join("") : `<p class="muted">No registered ${esc("pets")} of that species to compare yet.</p>`}
@@ -1013,7 +1032,8 @@ function finderMessage(pet, postId) {
   const me = myProfile() || {};
   openModal(`Alert ${pet.name}'s owner`, `<form id="fm" class="stack"><div class="field"><label class="lbl" for="m1">Message</label><textarea class="in" id="m1" name="text" required>I think I found ${esc(pet.name)}. </textarea></div>
   <div class="field"><label class="lbl" for="m2">Where?</label><input class="in" id="m2" name="where" required></div>
-  <div class="grid2"><div class="field"><label class="lbl" for="m3">Your phone</label><input class="in" id="m3" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="m4">Your e-mail</label><input class="in" id="m4" name="email" type="email" value="${esc(me.email || "")}"></div></div>
+  <div class="grid2"><div class="field"><label class="lbl" for="m3">Your phone</label><input class="in" id="m3" name="phone" type="tel" placeholder="optional"></div><div class="field"><label class="lbl" for="m4">Your e-mail</label><input class="in" id="m4" name="email" type="email" placeholder="optional"></div></div>
+    ${contactNote()}
   <button class="btn primary">Send alert</button></form>`, () => {
     $("#fm").addEventListener("submit", async (e) => {
       e.preventDefault(); const d = formData(e.target);
