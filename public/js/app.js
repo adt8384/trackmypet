@@ -91,7 +91,7 @@ const ICONS = {
 function ico(name, cls) { return `<svg class="ico ${cls || ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`; }
 function speciesIcon() { return `<svg viewBox="0 0 24 24" fill="currentColor"><ellipse cx="7" cy="9" rx="2" ry="2.6"/><ellipse cx="12" cy="6.8" rx="2" ry="2.6"/><ellipse cx="17" cy="9" rx="2" ry="2.6"/><path d="M12 11.5c-3.2 0-5.6 3-5.6 5.2 0 1.8 1.6 2.6 3 2.6 1.1 0 1.6-.6 2.6-.6s1.5.6 2.6.6c1.4 0 3-.8 3-2.6 0-2.2-2.4-5.2-5.6-5.2z"/></svg>`; }
 function photoOrPh(src, cls = "", alt = "") {
-  return src && /^data:image\//.test(src) ? `<img class="${cls}" src="${esc(src)}" alt="${esc(alt)}" loading="lazy">` : `<div class="ph ${cls}">${speciesIcon()}</div>`;
+  return src && /^(data:image\/|(?:https?:\/\/[^/]+)?\/api\/photo\/)/.test(src) ? `<img class="${cls}" src="${esc(src)}" alt="${esc(alt)}" loading="lazy">` : `<div class="ph ${cls}">${speciesIcon()}</div>`;
 }
 function telHref(p) { return "tel:" + String(p || "").replace(/[^\d+]/g, ""); }
 function smsHref(p, body) { return "sms:" + String(p || "").replace(/[^\d+]/g, "") + (body ? "?&body=" + encodeURIComponent(body) : ""); }

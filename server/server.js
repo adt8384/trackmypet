@@ -44,6 +44,7 @@ const http2 = require("node:http2");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const zlib = require("node:zlib");
 
 const PORT = +process.env.PORT || 8080;
 const ROOT = path.join(__dirname, "..", "public");
@@ -114,8 +115,9 @@ function pgStore(url) {
 }
 
 const store = env.DATABASE_URL ? pgStore(env.DATABASE_URL) : fileStore();
-let saveT = null, saving = Promise.resolve();
+let saveT = null, saving = Promise.resolve(), dbVersion = 0;
 function save() {
+  dbVersion++;
   clearTimeout(saveT);
   saveT = setTimeout(() => { saving = saving.then(() => store.flush()).catch((e) => log("save failed", e.message)); }, 120);
 }
@@ -527,10 +529,72 @@ function verifyStripe(raw, header) {
 
 /* ----------------------------------------------------------------- http */
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".json": "application/json", ".ico": "image/x-icon", ".pdf": "application/pdf" };
-function send(res, status, body, headers) {
+/* Every GET answer carries an ETag: a client that already has the same data gets an empty 304 instead of
+   the whole thing again. Text answers over 1 KB are gzipped when the browser accepts it. */
+const etagOf = (buf) => '"' + crypto.createHash("sha1").update(buf).digest("base64url") + '"';
+const TEXTY = /json|text|javascript|svg|xml|manifest/;
+function send(res, status, body, headers, pre) {
   const isStr = typeof body === "string" || Buffer.isBuffer(body);
-  res.writeHead(status, Object.assign({ "Content-Type": isStr ? "text/plain; charset=utf-8" : "application/json", "Cache-Control": "no-store" }, headers || {}));
-  res.end(isStr ? body : JSON.stringify(body));
+  let buf = Buffer.isBuffer(body) ? body : Buffer.from(isStr ? body : JSON.stringify(body));
+  const h = Object.assign({ "Content-Type": isStr ? "text/plain; charset=utf-8" : "application/json", "Cache-Control": "no-store" }, headers || {});
+  const req = res.req || { headers: {} };
+  if (status === 200 && (req.method === "GET" || req.method === "HEAD")) {
+    h.ETag = (pre && pre.etag) || h.ETag || etagOf(buf);
+    const inm = String(req.headers["if-none-match"] || "").split(",").map((x) => x.trim().replace(/^W\//, ""));
+    if (inm.includes(h.ETag)) { res.writeHead(304, { ETag: h.ETag, "Cache-Control": h["Cache-Control"], Vary: "Accept-Encoding" }); return res.end(); }
+  }
+  if (buf.length > 1024 && TEXTY.test(h["Content-Type"]) && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) {
+    buf = (pre && pre.gz) || zlib.gzipSync(buf, { level: 6 });
+    h["Content-Encoding"] = "gzip"; h.Vary = "Accept-Encoding";
+  }
+  res.writeHead(status, h);
+  res.end(req.method === "HEAD" ? undefined : buf);
+}
+
+/* ----------------------------------------------------------------- photos
+   Photos are stored inside the records as small JPEG data URLs. On the way out they're swapped for
+   /api/photo/<hash> links that phones download once and cache for good, so the feed stays tiny;
+   on the way in, links are swapped back to the stored photo. */
+const photoByHash = new Map(), hashByPhoto = new Map();
+const PHOTO_LINK = /^(?:[a-z]+:\/\/[^/]+)?\/api\/photo\/([A-Za-z0-9_-]{16,40})$/;
+function mapStrings(v, f) {
+  if (typeof v === "string") return f(v);
+  if (Array.isArray(v)) return v.map((x) => mapStrings(x, f));
+  if (isObj(v)) { const o = {}; for (const k of Object.keys(v)) o[k] = mapStrings(v[k], f); return o; }
+  return v;
+}
+const isPhoto = (s) => s.length > 300 && s.startsWith("data:image/");
+function photoLink(s) {
+  if (!isPhoto(s)) return s;
+  let h = hashByPhoto.get(s);
+  if (!h) { h = crypto.createHash("sha1").update(s).digest("base64url").slice(0, 22); hashByPhoto.set(s, h); photoByHash.set(h, s); }
+  return "/api/photo/" + h;
+}
+const withPhotoLinks = (v) => mapStrings(v, photoLink);
+const withPhotoData = (v) => mapStrings(v, (s) => { const m = PHOTO_LINK.exec(s); if (m && !photoByHash.has(m[1])) indexPhotos(); return m && photoByHash.has(m[1]) ? photoByHash.get(m[1]) : s; });
+function indexPhotos() { // rebuild from what's stored (drops photos nobody uses any more)
+  photoByHash.clear(); hashByPhoto.clear();
+  for (const c of COLLECTIONS) for (const d of Object.values(db[c])) mapStrings(d, photoLink);
+}
+function servePhoto(res, h) {
+  if (!photoByHash.has(h)) indexPhotos();
+  const m = /^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/.exec(photoByHash.get(h) || "");
+  if (!m) return send(res, 404, "not found");
+  return send(res, 200, Buffer.from(m[2], "base64"), { "Content-Type": m[1], "Cache-Control": "public, max-age=31536000, immutable", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" }, { etag: '"' + h + '"' });
+}
+
+/* List answers are cached per person until the data changes, so a poll that finds nothing new costs
+   almost nothing (no re-building, no re-hashing, no re-zipping). */
+const listCache = new Map();
+function sendList(req, res, key, build) {
+  let c = listCache.get(key);
+  if (!c || c.v !== dbVersion || Date.now() - c.at > 60e3) {
+    const buf = Buffer.from(JSON.stringify(withPhotoLinks(build())));
+    c = { v: dbVersion, at: Date.now(), buf, etag: etagOf(buf), gz: buf.length > 1024 ? zlib.gzipSync(buf, { level: 6 }) : null };
+    if (listCache.size > 5000) listCache.clear();
+    listCache.set(key, c);
+  }
+  return send(res, 200, c.buf, { "Content-Type": "application/json" }, c);
 }
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -563,6 +627,7 @@ function owns(coll, doc, uid) {
 async function api(req, res, parts, url) {
   const uid = sessionUid(req);
   const [, coll, id, sub] = parts;
+  if (coll === "photo" && id && (req.method === "GET" || req.method === "HEAD")) return servePhoto(res, id);
 
   if (coll === "auth") {
     if (id === "me" && req.method === "GET") {
@@ -647,7 +712,7 @@ async function api(req, res, parts, url) {
     if (!uid) return send(res, 401, { error: "Please log in to use photo matching." });
     // ~4 requests per photo search: 150/hour is ~35 searches. Admins (you, testing) aren't limited.
     if (!isAdmin(uid) && (limited("ai:" + uid, 150, 60 * 60e3) || limited("ai-ip:" + ipOf(req), 400, 60 * 60e3))) return send(res, 429, { error: "Photo matching limit reached — try again in an hour." });
-    const { prompt, images } = JSON.parse(await readBody(req));
+    const { prompt, images } = withPhotoData(JSON.parse(await readBody(req)));
     const p = String(prompt || "");
     if (p.length > 6000 || !/^You (are helping a lost-and-found pet service|compare animal photos for a lost-and-found pet service)/.test(p) || (images || []).length > 10)
       return send(res, 400, { error: "Unsupported AI request." });
@@ -819,7 +884,7 @@ async function api(req, res, parts, url) {
   }
 
   if (!id) {
-    if (req.method === "GET") {
+    if (req.method === "GET") return sendList(req, res, coll + "|" + (uid || ""), () => {
       let rows = list(coll);
       if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
       if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
@@ -827,10 +892,10 @@ async function api(req, res, parts, url) {
       if (coll === "posts") rows = rows.map((p) => (p.authorId === uid ? p : publicPost(p)));
       if (coll === "tags") rows = rows.map((t) => (t.ownerId === uid ? t : publicTag(t)));
       if (coll === "posts") rows = rows.filter((p) => !p.hidden || p.authorId === uid || (uid && isAdmin(uid))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 300);
-      return send(res, 200, rows);
-    }
+      return rows;
+    });
     if (req.method === "POST") {
-      const doc = JSON.parse(await readBody(req));
+      const doc = withPhotoData(JSON.parse(await readBody(req)));
       if (!isObj(doc)) return send(res, 400, "object body required");
       if (coll === "notifications") { const nid = addNotification(Object.assign(doc, { from: uid })); return send(res, 201, { id: nid }); }
       if (coll === "posts" && env.MAIL_FROM && (env.REQUIRE_VERIFIED || "1") !== "0") {
@@ -854,16 +919,16 @@ async function api(req, res, parts, url) {
     if (coll === "notifications" && cur.to !== uid) return send(res, 404, "not found");
     if (coll === "posts" && cur.hidden && cur.authorId !== uid && !(uid && isAdmin(uid))) return send(res, 404, "not found");
     if (coll === "profiles" && id !== uid) return send(res, 200, { id, displayName: cur.displayName, neighborhood: cur.neighborhood, zip: cur.zip, plan: cur.plan });
-    if (coll === "pets" && cur.ownerId !== uid) return send(res, 200, Object.assign({ id }, publicPet(cur)));
-    if (coll === "tags" && cur.ownerId !== uid) return send(res, 200, Object.assign({ id }, publicTag(cur)));
-    if (coll === "posts" && cur.authorId !== uid) return send(res, 200, Object.assign({ id }, publicPost(cur)));
-    return send(res, 200, Object.assign({ id }, cur));
+    if (coll === "pets" && cur.ownerId !== uid) return send(res, 200, withPhotoLinks(Object.assign({ id }, publicPet(cur))));
+    if (coll === "tags" && cur.ownerId !== uid) return send(res, 200, withPhotoLinks(Object.assign({ id }, publicTag(cur))));
+    if (coll === "posts" && cur.authorId !== uid) return send(res, 200, withPhotoLinks(Object.assign({ id }, publicPost(cur))));
+    return send(res, 200, withPhotoLinks(Object.assign({ id }, cur)));
   }
   if (req.method === "DELETE") {
     if (coll === "profiles" ? id !== uid : !owns(coll, cur, uid)) return send(res, 403, "forbidden");
     delete db[coll][id]; save(); return send(res, 204, "");
   }
-  const body = JSON.parse(await readBody(req));
+  const body = withPhotoData(JSON.parse(await readBody(req)));
   if (!isObj(body)) return send(res, 400, "object body required");
   if (coll === "profiles" && id !== uid) return send(res, 403, "forbidden");
   if (coll === "posts") delete body.hidden;
@@ -926,6 +991,7 @@ function sharePage(req, res, postId, wantPhoto) {
   return send(res, 200, html, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
 }
 
+const staticCache = new Map();
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
     return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "", premiumLive: env.PREMIUM_LIVE === "1", vapidKey: (vapid() || {}).publicKey || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
@@ -934,9 +1000,15 @@ function serveStatic(req, res, pathname) {
   if (!file.startsWith(ROOT)) return send(res, 403, "forbidden");
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) file = path.join(ROOT, "index.html");
+    const type = TYPES[path.extname(file)] || "application/octet-stream";
+    const headers = { "Content-Type": type, "Cache-Control": /vendor\//.test(file) ? "public, max-age=604800" : "no-cache" };
+    const hit = staticCache.get(file);
+    if (hit && st && hit.mtime === +st.mtime) return send(res, 200, hit.buf, headers, hit);
     fs.readFile(file, (e2, buf) => {
       if (e2) return send(res, 404, "not found");
-      send(res, 200, buf, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": /vendor\//.test(file) ? "public, max-age=604800" : "no-cache" });
+      const c = { mtime: st ? +st.mtime : 0, buf, etag: etagOf(buf), gz: buf.length > 1024 && TEXTY.test(type) ? zlib.gzipSync(buf, { level: 9 }) : null };
+      if (!err && st.isFile()) staticCache.set(file, c);
+      send(res, 200, buf, headers, c);
     });
   });
 }
@@ -974,6 +1046,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 if (require.main === module) {
+  setInterval(indexPhotos, 3600e3).unref();
   ready.then(() => server.listen(PORT, () => log(`TrackMyPet on http://localhost:${PORT}`)))
     .catch((e) => { log("startup failed:", e.message); process.exit(1); });
   const stop = () => flushNow().catch(() => {}).finally(() => process.exit(0));

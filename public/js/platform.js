@@ -35,6 +35,7 @@
   async function dataUrlToJpegBlob(dataUrl, max = 900) {
     const img = new Image();
     img.decoding = "async";
+    if (!/^data:/.test(dataUrl)) img.crossOrigin = "anonymous"; // photo links (/api/photo/…) — keeps the canvas readable
     img.src = dataUrl;
     await img.decode();
     const w = img.naturalWidth || 600, h = img.naturalHeight || 600;
@@ -123,17 +124,30 @@
       return r.status === 204 ? null : (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
     }
     function setToken(t) { token = t || ""; try { t ? localStorage.setItem("tmp_token", t) : localStorage.removeItem("tmp_token"); } catch (e) { /* ignore */ } }
+    // Photo links come back as /api/photo/<id>; the phone app talks to a remote server, so prefix it.
+    const absPhotos = (v) => !API ? v : typeof v === "string" ? (v.startsWith("/api/photo/") ? API + v : v)
+      : Array.isArray(v) ? v.map(absPhotos) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, absPhotos(x)])) : v;
+    /* Polling: the server answers "nothing new" (304, no body) when data hasn't changed, so checks are cheap.
+       Every 15 s while the app is on screen; paused in the background (push notifications cover alerts);
+       an immediate check when the app comes back. */
+    const etags = {};
     async function poll(coll) {
       try {
-        let url = "/api/" + coll;
         if (coll === "notifications" && !me) { const empty = "[]"; if (cache[coll] !== empty) { cache[coll] = empty; (listeners[coll] || []).forEach((cb) => cb([])); } return; }
-        const rows = await req("GET", url);
+        const headers = Object.assign({}, token ? { Authorization: "Bearer " + token } : {}, etags[coll] && cache[coll] ? { "If-None-Match": etags[coll] } : {});
+        const r = await fetch(API + "/api/" + coll, { headers, cache: "no-store" });
+        if (r.status === 304 || !r.ok) return;
+        etags[coll] = r.headers.get("ETag") || "";
+        const rows = absPhotos(await r.json());
         const sig = JSON.stringify(rows);
         if (sig !== cache[coll]) { cache[coll] = sig; (listeners[coll] || []).forEach((cb) => cb(rows)); }
       } catch (e) { /* offline – keep last data */ }
     }
-    function refresh(coll) { cache[coll] = null; return poll(coll); }
-    setInterval(() => Object.keys(listeners).forEach(poll), 4000);
+    function refresh(coll) { cache[coll] = null; delete etags[coll]; return poll(coll); }
+    const POLL_MS = 15000;
+    setInterval(() => { if (!document.hidden) Object.keys(listeners).forEach(poll); }, POLL_MS);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) Object.keys(listeners).forEach(poll); });
+    window.addEventListener("online", () => Object.keys(listeners).forEach(poll));
     return {
       mode: "server",
       async init() {

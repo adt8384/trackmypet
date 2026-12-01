@@ -129,3 +129,19 @@ To pin your own keys instead, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`n
 - Once `MAIL_FROM` is set (your verified domain), people must confirm their e-mail before posting.
   `REQUIRE_VERIFIED=0` turns that off.
 - If photo matching starts failing (key revoked, out of credit), admins get an e-mail, at most every 6 hours.
+
+## How far one server goes
+
+`node scripts/loadtest.js [pets] [phones] [seconds]` fills a throw-away server with pets that have real-size
+photos and has simulated phones poll the way the app does. On the build machine, 1,000 pets and 2,000 phones
+ran at ~270 requests/s with a 1 ms 95th-percentile response and 15% of one CPU core. Render Starter
+(0.5 CPU, 512 MB) should manage roughly half that.
+
+What keeps it cheap:
+- list answers carry an ETag; an unchanged list costs an empty 304, and is cached per person until data changes;
+- photos are served as `/api/photo/<hash>` links (cached by phones for a year) instead of inside the lists;
+- the app checks every 15 s only while it's on screen; push notifications cover alerts in the background;
+- text answers are gzipped.
+
+The limit to watch is memory: all records (with photos) live in memory, ~0.3 MB per pet including overhead,
+so plan to move photos to object storage (Cloudflare R2 / S3) or upgrade the instance past ~1,000 pets.

@@ -380,3 +380,31 @@ test("deleting a batch cancels only its unused tags", async () => {
   const b = (await call("GET", "/api/admin/tag-batches", null, mod.token)).body.find((x) => x.batch === batch);
   assert.deepEqual([b.count, b.claimed], [1, 1]);
 });
+
+test("photos go out as cacheable links, come back as stored photos; unchanged lists answer 304", async () => {
+  const a = await user("photog");
+  const jpeg = "data:image/jpeg;base64," + Buffer.alloc(3000, 7).toString("base64");
+  const { body: { id } } = await call("POST", "/api/pets", { name: "Pixel", species: "dog", photos: [jpeg] }, a.token);
+  const one = await call("GET", "/api/pets/" + id, null, a.token);
+  const link = one.body.photos[0];
+  assert.match(link, /^\/api\/photo\/[A-Za-z0-9_-]+$/);
+  const ph = await fetch(base + link);
+  assert.equal(ph.status, 200);
+  assert.equal(ph.headers.get("content-type"), "image/jpeg");
+  assert.match(ph.headers.get("cache-control"), /immutable/);
+  assert.equal(Buffer.from(await ph.arrayBuffer()).length, 3000);
+  // the owner saves the pet back with the link: the real photo stays stored
+  await call("PATCH", "/api/pets/" + id, { name: "Pixel II", photos: [link] }, a.token);
+  assert.equal(require("./server.js").db.pets[id].photos[0], jpeg);
+  // lists: ETag + 304 when nothing changed, a fresh body after a change
+  const l1 = await call("GET", "/api/pets", null, a.token);
+  assert.ok(!l1.text.includes("base64"), "no photo data in the feed");
+  const tag = l1.headers.get("etag");
+  assert.ok(tag);
+  assert.equal((await call("GET", "/api/pets", null, a.token, { "If-None-Match": tag })).status, 304);
+  await call("PATCH", "/api/pets/" + id, { color: "brown" }, a.token);
+  assert.equal((await call("GET", "/api/pets", null, a.token, { "If-None-Match": tag })).status, 200);
+  // gzip for bigger text answers
+  const raw = await new Promise((res) => require("node:http").get(base + "/js/app.js", { headers: { "Accept-Encoding": "gzip" } }, (r) => { r.resume(); res(r.headers); }));
+  assert.equal(raw["content-encoding"], "gzip");
+});
