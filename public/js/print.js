@@ -184,6 +184,40 @@
     });
     return doc.output("blob");
   }
+  /* Same batch, 2-inch discs (12 per letter page) for the laminate-and-slide-on method:
+     cut with a 2" circle punch, seal in an ID-tag laminating pouch, trim leaving clear wings, slot-punch the wings.
+     Bigger QR (about 29 mm) so it scans from further away through laminate. */
+  async function batchSheet2inPdf(rows, title) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: "pt", format: "letter" });
+    const D = 144, cols = 3, rowsPer = 4, gapX = (612 - cols * D) / (cols + 1), top = 74, gapY = (792 - top - 24 - rowsPer * D) / (rowsPer - 1);
+    const mark = await asset("logo-mark.png");
+    rows.forEach((r, i) => {
+      const k = i % (cols * rowsPer);
+      if (i && k === 0) doc.addPage();
+      if (k === 0) {
+        doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(20);
+        doc.text(`${title || "TrackMyPet tags"}: ${rows.length} tags, page ${Math.floor(i / (cols * rowsPer)) + 1}. Print at 100% (actual size): each circle is 2 inches.`, 36, 32);
+        doc.setFont("helvetica", "normal"); doc.setFontSize(8.5);
+        doc.text("Scan a few before printing them all. Punch each circle with a 2\" circle punch, seal it in an ID-tag laminating pouch,", 36, 46);
+        doc.text("trim the plastic leaving a clear wing left and right, and slot-punch each wing for the collar strap.", 36, 57);
+      }
+      const c = k % cols, rr = Math.floor(k / cols);
+      const x = gapX + c * (D + gapX), y = top + rr * (D + gapY), cx = x + D / 2;
+      doc.setDrawColor(190); doc.setLineWidth(0.5); doc.circle(cx, y + D / 2, D / 2);
+      doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(20);
+      const head = "SCAN IF FOUND", tw = doc.getTextWidth(head), lw = mark ? 14 : 0, x0 = cx - (tw + lw) / 2;
+      if (mark) doc.addImage(mark, "PNG", x0, y + 16.5, 11, 11);
+      doc.text(head, x0 + lw, y + 25);
+      const q = 80;
+      doc.addImage(qrPng(r.url, 500, 4), "PNG", cx - q / 2, y + 31, q, q);
+      doc.setFont("helvetica", "bold"); doc.setFontSize(8.5);
+      doc.text(r.id, cx, y + 120.5, { align: "center" });
+      doc.setFont("helvetica", "normal"); doc.setFontSize(6.3);
+      doc.text("alerts my owner instantly", cx, y + 129, { align: "center" });
+    });
+    return doc.output("blob");
+  }
   function qrPath(text, x0, y0, size, q = 4) {
     const m = qrMatrix(text), n = m.length, s = n + q * 2, u = size / s;
     let d = "";
@@ -205,5 +239,5 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}"><desc>TrackMyPet tags, 1:1 in mm. Black = print/engrave, red hairline = cut line (do not print). Each group id is the tag ID.</desc>${parts}</svg>`;
   }
 
-  window.PrintKit = { qrSvg, qrPng, flyerPdf, tagSheetPdf, batchSheetPdf, batchSheetSvg };
+  window.PrintKit = { qrSvg, qrPng, flyerPdf, tagSheetPdf, batchSheetPdf, batchSheet2inPdf, batchSheetSvg };
 })();

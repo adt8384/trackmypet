@@ -366,6 +366,61 @@ test("pre-printed tag batches: make IDs, first scan links, location stays privat
   assert.equal(r.status, 302);
 });
 
+test("walkers on a walk get alerts for lost pets within about a mile", async () => {
+  const owner = await user("wowner"), walker = await user("wally"), far = await user("farley"), idle = await user("idlewalker");
+  const until = Date.now() + 3600e3;
+  await call("PATCH", "/api/profiles/" + walker.uid, { proRole: "walker", onWalk: { lat: 37.5072, lng: -122.2605, until } }, walker.token);
+  await call("PATCH", "/api/profiles/" + far.uid, { proRole: "trainer", onWalk: { lat: 37.40, lng: -122.10, until } }, far.token);
+  await call("PATCH", "/api/profiles/" + idle.uid, { proRole: "sitter" }, idle.token);
+  assert.equal((await call("PATCH", "/api/profiles/" + walker.uid, { proRole: "astronaut" }, walker.token)).status, 200);
+  const mine = (await call("GET", "/api/profiles", null, walker.token)).body.find((p) => p.id === walker.uid);
+  assert.equal(mine.proRole, "walker", "unknown roles are ignored");
+  assert.ok(mine.onWalk && mine.onWalk.until <= Date.now() + 4 * 3600e3);
+  const other = (await call("GET", "/api/profiles", null, owner.token)).body.find((p) => p.id === walker.uid);
+  assert.equal(other.onWalk, undefined, "walk location is private");
+  const id = (await call("POST", "/api/posts", { type: "lost", petName: "Scout", species: "dog", where: "Burton Park", lat: 37.5101, lng: -122.2652, zip: "99999" }, owner.token)).body.id;
+  const notes = async (u) => (await call("GET", "/api/notifications", null, u.token)).body.filter((n) => n.kind === "walk");
+  const w = await notes(walker);
+  assert.equal(w.length, 1);
+  assert.equal(w[0].postId, id);
+  assert.match(w[0].title, /Lost dog 0\.\d mi from your walk: Scout/);
+  assert.equal((await notes(far)).length, 0, "too far away");
+  assert.equal((await notes(idle)).length, 0, "not on a walk");
+  await call("PATCH", "/api/profiles/" + walker.uid, { onWalk: null }, walker.token);
+  assert.equal((await call("GET", "/api/profiles", null, walker.token)).body.find((p) => p.id === walker.uid).onWalk, null);
+});
+
+test("one-time invite links: one free tag for the first sign-up, then a normal sign-up", async () => {
+  const mod = await user("mod"), plain = await user("plainjane");
+  assert.equal((await call("POST", "/api/admin/invite", { note: "x" }, plain.token)).status, 403);
+  const r = await call("POST", "/api/admin/invite", { note: "Nextdoor: lost beagle, San Carlos" }, mod.token);
+  assert.equal(r.status, 201);
+  assert.match(r.body.url, /\/i\/[A-Z0-9]{10}$/);
+  const code = r.body.code;
+  assert.equal((await call("GET", "/api/invites/" + code)).body.status, "open");
+  const page = await call("GET", "/i/" + code);
+  assert.match(page.text, /og:title" content="Lost your pet\?/);
+  assert.match(page.text, new RegExp(`#join-${code}`));
+  const a = await call("POST", "/api/auth/signup", { email: "newowner@example.com", password: "correct-horse", displayName: "Nina", neighborhood: "San Carlos", zip: "94070", invite: code.toLowerCase() }, null, { "X-Forwarded-For": "10.9.0.1" });
+  assert.equal(a.status, 201, a.text);
+  assert.equal(a.body.invite.status, "redeemed");
+  const tagId = a.body.invite.tagId;
+  assert.match(tagId, /^TMP-/);
+  const me = (await call("GET", "/api/profiles", null, a.body.token)).body.find((p) => p.id === a.body.uid);
+  assert.equal(me.freeTag.tagId, tagId);
+  assert.equal((await call("GET", "/api/invites/" + code)).body.status, "used");
+  const b = await call("POST", "/api/auth/signup", { email: "second@example.com", password: "correct-horse", displayName: "Sam", neighborhood: "San Carlos", invite: code }, null, { "X-Forwarded-For": "10.9.0.2" });
+  assert.equal(b.status, 201, "a used link still lets people sign up");
+  assert.equal(b.body.invite.status, "used");
+  await call("PATCH", "/api/profiles/" + b.body.uid, { freeTag: { tagId: "TMP-FAKE-FAKE" } }, b.body.token);
+  assert.equal((await call("GET", "/api/profiles", null, b.body.token)).body.find((p) => p.id === b.body.uid).freeTag, undefined, "can't grant yourself a tag");
+  const list = (await call("GET", "/api/admin/invites", null, mod.token)).body;
+  const row = list.find((x) => x.code === code);
+  assert.equal(row.status, "used"); assert.equal(row.email, "newowner@example.com"); assert.equal(row.tagId, tagId);
+  assert.equal((await call("PUT", "/api/tags/" + tagId, { petId: "p1", kind: "id" }, a.body.token)).status, 200, "the reserved tag can be activated");
+  assert.equal((await call("GET", "/api/admin/invites", null, mod.token)).body.find((x) => x.code === code).tagActivated, true);
+});
+
 test("deleting a batch cancels only its unused tags", async () => {
   const mod = await user("mod"), w = await user("wes");
   const rows = (await call("POST", "/api/admin/tag-batch", { count: 4, label: "Delete me" }, mod.token)).text.trim().split("\n").slice(1).map((l) => l.split(",")[0]);

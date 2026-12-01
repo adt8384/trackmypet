@@ -176,7 +176,10 @@
         tagBatches: () => req("GET", "/api/admin/tag-batches"),
         deleteTagBatch: (batch) => req("DELETE", "/api/admin/tag-batch?batch=" + encodeURIComponent(batch)),
         tagBatchCsv: (batch) => req("GET", "/api/admin/tag-batch?batch=" + encodeURIComponent(batch)),
+        invite: (note) => req("POST", "/api/admin/invite", { note }),
+        invites: () => req("GET", "/api/admin/invites"),
       },
+      inviteStatus: (code) => req("GET", "/api/invites/" + encodeURIComponent(code)),
       guestNotify: async (data) => { await req("POST", "/api/notifications", data); },
       tagKey: (id) => req("GET", "/api/tags/" + encodeURIComponent(id) + "/key"),
       subscribe(coll, cb) {
