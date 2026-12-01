@@ -45,6 +45,10 @@ const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, "..", "data", "d
 const COLLECTIONS = ["pets", "posts", "notifications", "profiles", "tags"];
 const MAX_BODY = 4 * 1024 * 1024;
 const env = process.env;
+// Forgive the usual copy-paste slips in secrets: surrounding spaces, line breaks, quotes, "KEY=" prefixes.
+for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"]) {
+  if (env[k]) env[k] = env[k].trim().replace(/^[A-Z_]+=/, "").replace(/^["']|["']$/g, "").trim();
+}
 
 /* ----------------------------------------------------------------- storage */
 // Everything lives in memory (small-to-medium scale) and is written through to Postgres or a JSON file.
@@ -290,7 +294,11 @@ async function aiCheck() {
   if (aiCheckCache && Date.now() - aiCheckCache.at < 60000) return aiCheckCache.result;
   let result;
   try { await claude("Reply with the word ok.", [], 5); result = { ok: true, model }; }
-  catch (e) { result = { ok: false, model, error: e.message }; }
+  catch (e) {
+    const k = env.ANTHROPIC_API_KEY;
+    result = { ok: false, model, error: e.message, keyLooksLike: k.slice(0, 10) + "…" + " (" + k.length + " chars)",
+      hint: /invalid x-api-key/i.test(e.message) ? "Anthropic doesn't recognise this key. Create a new one at console.anthropic.com → API Keys (it starts with sk-ant-api03-) and paste it into Render → Environment." : undefined };
+  }
   aiCheckCache = { at: Date.now(), result };
   return result;
 }
