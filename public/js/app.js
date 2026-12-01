@@ -1145,15 +1145,27 @@ routes.join = async function (code) {
 };
 function freeTagCard() {
   const ft = (myProfile() || {}).freeTag; if (!ft || !ft.tagId) return "";
-  const linked = S.tags.find((t) => t.id === ft.tagId);
-  if (linked) return "";
+  const tag = S.tags.find((t) => t.id === ft.tagId), pet = tag && petById(tag.petId);
   return `<div class="card pad stack-sm freetag"><div class="row between"><h3 style="margin:0">${ico("heart")} Your free QR collar tag</h3><span class="tag home">${esc(ft.tagId)}</span></div>
-    <p class="small muted" style="margin:0">We'll be in touch by e-mail to get your engraved tag to you. Link it to your pet now, so it works the moment it's on the collar.</p>
-    <button class="btn sm primary" id="freeTagGo" style="align-self:flex-start">Link it to my pet</button></div>`;
+    ${pet ? `<p class="small muted" style="margin:0">Linked to <b>${esc(pet.name)}</b>. Print it now and put it on the collar today: anyone who scans it alerts you straight away. Your engraved tag will follow; we'll e-mail you about it.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm primary" id="freeTagPrint">${ico("print")} Print my QR tag (PDF)</button><a class="btn sm" href="#pet-${esc(pet.id)}">${esc(pet.name)}'s page</a></div>`
+    : `<p class="small muted" style="margin:0">Link it to your pet and print it straight away: put it on the collar today, and anyone who scans it alerts you. Your engraved tag will follow; we'll e-mail you about it.</p>
+      <button class="btn sm primary" id="freeTagGo" style="align-self:flex-start">${ico("print")} Link to my pet &amp; print</button>`}
+  </div>`;
+}
+async function printFreeTag(pet, tagId) {
+  if (!pet) return;
+  const c = pet.contact || {};
+  const url = petUrl(Object.assign({}, pet, { tagId: tagId || pet.tagId }));
+  try { toast("Making your QR tags…"); await S.P.download(`${pet.name}-qr-tag-${tagId || pet.tagId}.pdf`, await PrintKit.tagSheetPdf(pet, url, c.showPhone ? c.phone : "")); }
+  catch (e) { toast("Couldn't save the PDF here"); }
 }
 function bindFreeTag() {
-  const ft = (myProfile() || {}).freeTag;
-  if ($("#freeTagGo")) $("#freeTagGo").onclick = () => (myPets().length ? activateForm(myPets(), true, ft.tagId) : (toast("Add your pet first, then link the tag"), petForm()));
+  const ft = (myProfile() || {}).freeTag; if (!ft) return;
+  if ($("#freeTagPrint")) $("#freeTagPrint").onclick = () => { const t = S.tags.find((x) => x.id === ft.tagId); printFreeTag(t && petById(t.petId), ft.tagId); };
+  if ($("#freeTagGo")) $("#freeTagGo").onclick = () => (myPets().length
+    ? activateForm(myPets(), true, ft.tagId, (pet, id) => printFreeTag(pet, id))
+    : (toast("Add your pet first, then link and print the tag"), petForm()));
 }
 async function adminInvites() {
   const box = $("#admInv"); if (!box) return;
@@ -1472,7 +1484,7 @@ function zoneForm(tag) {
   });
 }
 
-function activateForm(pets, idTag, presetId) {
+function activateForm(pets, idTag, presetId, onDone) {
   if (needAccount("Create a free account (or log in) to activate a tag.")) return;
   const demoId = "TMP-" + Platform.uid().slice(0, 4).toUpperCase() + "-" + Platform.uid().slice(0, 4).toUpperCase();
   openModal("Activate a tag", `<form id="af" class="stack">
@@ -1490,7 +1502,7 @@ function activateForm(pets, idTag, presetId) {
         await S.P.set("tags", id, { ownerId: S.me, petId: d.pet, kind: idTag ? "id" : "live", activatedAt: now(), lostMode: false, safeZone: { lat: DEFAULT_HOME.lat, lng: DEFAULT_HOME.lng, radius: 150 }, history: [], scans: [], lastPing: null });
         await S.P.update("pets", d.pet, { tagId: id });
       }, "Tag activated");
-      if (ok) closeModal();
+      if (ok) { closeModal(); if (onDone) onDone(petById(d.pet), id); }
     });
   });
 }
