@@ -442,7 +442,13 @@ async function api(req, res, parts, url) {
     if (id === "check" && req.method === "GET") return send(res, 200, await aiCheck());
     if (req.method !== "POST") return send(res, 405, "method");
     if (!env.ANTHROPIC_API_KEY) return send(res, 503, { error: "AI not configured" });
+    // Your API key pays for this: signed-in users only, rate-limited, and only the app's own two pet-photo prompts.
+    if (!uid) return send(res, 401, { error: "Please log in to use photo matching." });
+    if (limited("ai:" + uid, 40, 60 * 60e3) || limited("ai-ip:" + ipOf(req), 80, 60 * 60e3)) return send(res, 429, { error: "Photo matching limit reached — try again in an hour." });
     const { prompt, images } = JSON.parse(await readBody(req));
+    const p = String(prompt || "");
+    if (p.length > 6000 || !/^You (are helping a lost-and-found pet service|compare animal photos for a lost-and-found pet service)/.test(p) || (images || []).length > 10)
+      return send(res, 400, { error: "Unsupported AI request." });
     try { return send(res, 200, { text: await claude(String(prompt || ""), images) }); }
     catch (e) { console.error("ai", e.message); return send(res, 502, { error: e.message }); }
   }
