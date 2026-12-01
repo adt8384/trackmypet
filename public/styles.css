@@ -397,6 +397,14 @@ div.poster-photo{display:grid;place-items:center}
 .sharebadge .ico{width:20px;height:20px}
 .crosspost .btn{justify-content:center}
 @media (min-width:520px){.sharegrid{grid-template-columns:repeat(6,1fr)}}
+/* QR card on a pet's page */
+.qrcard{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.qrimg{flex:none;background:#fff;border-radius:14px;padding:6px;box-shadow:inset 0 0 0 1px var(--line)}
+.qrimg svg{display:block;width:168px;height:168px}
+@media(max-width:760px){.qrcard{flex-direction:column;align-items:stretch;text-align:left}.qrimg{align-self:center}}
+.qrcard>.stack-sm{flex:1 1 300px}
+.batchrow{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
+.btn.danger{color:var(--red)}
 
 /* Found-pet help + walk mode */
 .place b{font-size:15px}

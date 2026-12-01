@@ -724,12 +724,39 @@ async function reunite(p) {
   });
 }
 
+
+/* ------------------------------------------------------------------ a pet's QR code: print, download */
+function qrCard(p) {
+  const tag = p.tagId ? ` It also works with ${esc(p.name)}'s tag ${esc(p.tagId)}.` : "";
+  return `<div class="card pad qrcard" id="qr">
+    <div class="qrimg">${PrintKit.qrSvg(petUrl(p), 168, "#111", 4)}</div>
+    <div class="stack-sm" style="min-width:0">
+      <h2 style="margin:0">${esc(p.name)}'s QR code</h2>
+      <p class="small muted" style="margin:0">Anyone who scans it with a phone camera sees ${esc(p.name)}'s photo and how to reach you, and you get an alert. No app needed.${tag}</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn primary" data-qrsheet>${ico("print")} Print collar tags (PDF)</button>
+        <button class="btn" data-qrpng>Download image (PNG)</button>
+        <button class="btn" data-qrsvg>For printers &amp; engravers (SVG)</button>
+      </div>
+      <p class="small muted" style="margin:0">Print the PDF on waterproof sticker paper, or laminate a tag and attach it to the collar. Scan one with your phone before using it.</p>
+    </div>
+  </div>`;
+}
+function bindQrCard(p) {
+  const url = petUrl(p), c = p.contact || {}, name = (p.name || "pet").replace(/[^A-Za-z0-9-]+/g, "-");
+  const go = async (fn) => { try { await fn(); } catch (e) { console.error(e); toast(e && e.code === "cancelled" ? "Download cancelled" : "Couldn't save the file here"); } };
+  const sheet = $("[data-qrsheet]"), png = $("[data-qrpng]"), svg = $("[data-qrsvg]");
+  if (sheet) sheet.onclick = () => go(async () => { await S.P.download(`${name}-qr-tags.pdf`, await PrintKit.tagSheetPdf(p, url, c.showPhone ? c.phone : "")); toast("Saved: print it, cut the circles out, then laminate"); });
+  if (png) png.onclick = () => go(async () => { const blob = await (await fetch(PrintKit.qrPng(url, 1200, 4))).blob(); await S.P.download(`${name}-qr.png`, blob); });
+  if (svg) svg.onclick = () => go(() => S.P.download(`${name}-qr.svg`, new Blob([PrintKit.qrSvg(url, 1000, "#000", 4)], { type: "image/svg+xml" })));
+}
+
 /* ------------------------------------------------------------------ pets */
 routes.pets = function () {
   if (S.P.auth && !S.me) { $("#view").innerHTML = `<div class="card empty">${speciesIcon()}<p><b>Register your pets</b><br>Create a free account to add pet profiles, print flyers and QR tags, and get alerts.</p><div class="row" style="justify-content:center"><a class="btn primary" href="#signup">Sign up</a><a class="btn" href="#login">Log in</a></div></div>`; return; }
   const mine = myPets();
   $("#view").innerHTML = `<div class="stack">
-    <div class="row between"><h1>My pets</h1><button class="btn primary" id="addPet">+ Add a pet</button></div>
+    <div class="row between"><h1>My pets</h1><div class="row" style="gap:8px">${mine.length ? `<button class="btn" id="printQr">${ico("print")} Print QR tags</button>` : ""}<button class="btn primary" id="addPet">+ Add a pet</button></div></div>
     ${freeTagCard()}
     ${PREMIUM_LIVE && !isPremium() ? `<p class="small muted">Free plan: up to ${FREE_PET_LIMIT} pet profiles. <a href="#plans">Premium</a> is unlimited.</p>` : ""}
     ${mine.length ? `<div class="petgrid">${mine.map((p) => `<a class="card petcard" href="#pet-${esc(p.id)}">${photoOrPh((p.photos || [])[0], "", p.name)}<div class="meta"><div class="row between"><b>${esc(p.name)}</b><span class="tag ${p.status === "lost" ? "lost" : "home"}">${p.status === "lost" ? "Lost" : "Home"}</span></div><div class="small muted">${esc([p.breed, p.species].filter(Boolean).join(" · "))}</div>${p.tagId ? `<div class="small" style="color:var(--teal);font-weight:700">Live tag linked</div>` : ""}</div></a>`).join("")}</div>`
@@ -738,6 +765,10 @@ routes.pets = function () {
   const add = () => { if (PREMIUM_LIVE && !isPremium() && mine.length >= FREE_PET_LIMIT) { toast(`Free plan holds ${FREE_PET_LIMIT} pets — upgrade for more`); location.hash = "#plans"; return; } petForm(); };
   $("#addPet").onclick = add; if ($("#addPet2")) $("#addPet2").onclick = add;
   bindFreeTag();
+  if ($("#printQr")) $("#printQr").onclick = () => {
+    if (mine.length === 1) { location.hash = "#pet-" + mine[0].id; setTimeout(() => { const q = $("#qr"); if (q) q.scrollIntoView({ behavior: "smooth", block: "center" }); }, 250); return; }
+    openModal("Print QR tags for…", `<div class="stack-sm">${mine.map((p) => `<a class="btn" href="#pet-${esc(p.id)}" data-goqr>${esc(p.name)}</a>`).join("")}</div>`, () => $$("[data-goqr]").forEach((a) => (a.onclick = () => { closeModal(); setTimeout(() => { const q = $("#qr"); if (q) q.scrollIntoView({ behavior: "smooth", block: "center" }); }, 300); })));
+  };
 };
 
 function petForm(pet) {
@@ -811,16 +842,16 @@ routes.pet = function (id) {
         ${p.status === "lost" && p.lostInfo ? `<div class="banner warn small"><b>Missing since ${esc(new Date(p.lostInfo.since || p.updatedAt).toLocaleDateString())}</b> — last seen ${esc(p.lostInfo.lastSeen || "")}</div>` : ""}
       </div>
     </div>
+    ${mine ? qrCard(p) : ""}
     ${mine ? `<div class="card pad stack">
       <div class="row">
         ${p.status === "lost" ? `<button class="btn" id="homeBtn">Mark safe at home</button>` : `<button class="btn red" id="lostBtn">Report ${esc(p.name)} lost</button>`}
         <button class="btn" id="flyerBtn">Printable flyer (PDF)</button>
-        <button class="btn" id="qrBtn">Print QR collar tags</button>
         <button class="btn" id="sharePetBtn">${ico("share")} Share</button>
         <button class="btn" id="editBtn">Edit</button>
         <button class="btn ghost" id="delBtn">Delete</button>
       </div>
-      <div class="qrbox">${PrintKit.qrSvg(petUrl(p), 112)}<div class="small"><b>${esc(p.name)}'s QR code</b><br><span class="muted">Anyone who scans it lands on ${esc(p.name)}'s page and alerts you instantly — no app needed. ${p.tagId ? "Linked to live tag " + esc(p.tagId) + "." : ""}</span></div></div>
+
       <div class="row between"><span class="small muted">Live location: ${p.tagId ? `<a href="#tags">tag ${esc(p.tagId)}</a>` : "no tag linked"}</span>${!p.tagId ? `<a class="btn sm" href="#tags">${isPremium() ? "Link a live tag" : "Get a live GPS tag"}</a>` : ""}</div>
     </div>` : `<div class="card pad stack">
       <h2>Found or spotted ${esc(p.name)}?</h2>
@@ -833,7 +864,7 @@ routes.pet = function (id) {
     if ($("#lostBtn")) $("#lostBtn").onclick = () => lostForm(p);
     if ($("#homeBtn")) $("#homeBtn").onclick = () => lostPost ? reunite(lostPost) : guard(() => S.P.update("pets", p.id, { status: "home", lostInfo: null }), "Marked safe");
     $("#flyerBtn").onclick = () => flyerFor(p, lostPost);
-    $("#qrBtn").onclick = async () => { try { const blob = await PrintKit.tagSheetPdf(p, petUrl(p), c.showPhone ? c.phone : ""); await S.P.download(`${p.name}-qr-tags.pdf`, blob); } catch (e) { toast("Couldn't save the PDF here"); } };
+    bindQrCard(p);
     $("#editBtn").onclick = () => petForm(p);
     $("#delBtn").onclick = () => confirmBox(`Delete ${p.name}?`, "This removes the profile and its photos.", "Delete", async () => { await guard(() => S.P.remove("pets", p.id), "Profile deleted"); location.hash = "#pets"; });
   } else {
@@ -1595,7 +1626,7 @@ function profileBase() {
   if (S.P.auth && !S.me) { routes.feed(); openAuth("login"); return; }
   const p = myProfile() || {};
   $("#view").innerHTML = `<div class="stack"><div class="row between"><h1>Profile &amp; settings</h1>${S.P.auth ? `<a class="btn sm" href="#logout">Log out</a>` : ""}</div>${S.email ? `<p class="small muted" style="margin:0">Signed in as ${esc(S.email)}</p>` : ""}
-    ${S.P.mode === "server" ? `<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="#testing">${ico("hand")} Help test</a><a class="btn sm" href="#feedback">${ico("chat")} Send feedback</a>${S.isAdmin ? `<a class="btn sm" href="#admin">${ico("flag")} Review reports</a>` : ""}</div><div id="pushCard"></div><div id="blockCard"></div>` : ""}
+    ${S.P.mode === "server" ? `<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="#testing">${ico("hand")} Help test</a><a class="btn sm" href="#feedback">${ico("chat")} Send feedback</a>${S.isAdmin ? `<a class="btn sm" href="#admin">${ico("flag")} Admin</a>` : ""}</div><div id="pushCard"></div><div id="blockCard"></div>` : ""}
     <div class="card pad">${profileFormHtml(p)}</div>
     <div class="card pad stack-sm"><div class="row between"><h3>Membership</h3>${isPremium() ? `<span class="tag premium">Premium</span>` : `<span class="tag general">Free</span>`}</div><a class="btn sm" href="#plans">Manage plan</a></div>
     <div class="card pad stack-sm"><h3>Install on your phone</h3><p class="small muted" style="margin:0"><b>iPhone:</b> open TrackMyPet in Safari → Share → Add to Home Screen. <b>Android:</b> open in Chrome → ⋮ menu → Install app. It opens full-screen like a native app.</p></div>
@@ -1871,11 +1902,17 @@ document.addEventListener("click", async (e) => {
 
 /* ------------------------------------------------------------------ first scan of a new tag: link it to a pet */
 const TAG_RE = /^TMP-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+claimView.checked = {};
 function claimView(tagId, tag) {
   const id = String(tagId || "").toUpperCase();
   try { localStorage.removeItem("tmp_claim"); } catch (e) { /* ignore */ }
   if (tag && tag.ownerId && tag.ownerId !== S.me) { $("#view").innerHTML = `<div class="card pad stack-sm"><h1>This tag is registered</h1><p class="muted" style="margin:0">Its owner hasn't linked a pet to it yet. If you found a pet wearing it, <a href="#found">post a found pet</a> so neighbours and the owner can see it.</p></div>`; return; }
   if (!TAG_RE.test(id) && !(tag && tag.ownerId === S.me)) { $("#view").innerHTML = `<div class="card pad stack-sm"><h1>Tag not recognised</h1><p class="muted" style="margin:0">This doesn't look like a TrackMyPet tag ID. Check the code on the back of the tag (TMP-XXXX-XXXX).</p></div>`; return; }
+  if (!tag && S.P.tagStatus && !claimView.checked[id]) {
+    claimView.checked[id] = "pending";
+    S.P.tagStatus(id).then((st) => { claimView.checked[id] = st || {}; if (currentRoute() === "scan") route(); }).catch(() => { claimView.checked[id] = {}; });
+  }
+  if (claimView.checked[id] && claimView.checked[id].retired) { $("#view").innerHTML = `<div class="card pad stack-sm"><h1>This tag was cancelled</h1><p class="muted" style="margin:0">Tag ${esc(id)} was withdrawn before it was used, so it can't be linked to a pet. Ask whoever gave it to you for a new one. Found a pet wearing it? <a href="#found">Post a found pet</a>.</p></div>`; return; }
   const pets = myPets();
   $("#view").innerHTML = `<div class="finder">
     <div class="finder-top">
@@ -2046,13 +2083,13 @@ function reportForm(p) {
 /* ------------------------------------------------------------------ admin review */
 routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
-  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div>
-    <h2>Invite links</h2><div class="card pad stack-sm" id="admInv"><p class="small muted" style="margin:0">Make a one-time sign-up link to reply to a lost-pet post on Nextdoor or Facebook. The first person to sign up with it gets one free engraved QR tag; after that it works as a normal sign-up link. Make a new link for each post.</p>
+  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Admin</h1><p class="muted" style="margin:0">Pre-printed QR tags, reported posts, the Premium waitlist and tester feedback.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><h2>Pre-printed QR tags</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make a batch of new tag IDs, then download it as a <b>print sheet (PDF)</b> to print yourself (actual size: 2-inch circles for punching and laminating, or 30 mm circles for stickers), as <b>QR images (SVG)</b> for a print shop or engraver, or as a <b>spreadsheet</b> for printers who make the QR codes themselves. Whoever scans a new tag first is asked to link it to their pet.</p>
+    <form id="tbf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="min-width:110px"><label class="lbl" for="tb1">How many</label><input class="in" id="tb1" name="count" type="number" min="1" max="2000" value="100" required></div><div class="field" style="flex:1;min-width:180px"><label class="lbl" for="tb2">Label (for you)</label><input class="in" id="tb2" name="label" placeholder="e.g. Farmers market, Dec"></div><button class="btn primary">Make batch</button></form>
+    <div id="tbList" class="stack-sm"></div></div>
+    <h2>Invite links</h2><div class="card pad stack-sm" id="admInv"><p class="small muted" style="margin:0">Make a one-time sign-up link to reply to a lost-pet post on Nextdoor or Facebook. The first person to sign up with it gets one free QR tag (a new tag ID, never one from a printed batch); after that it works as a normal sign-up link. Make a new link for each post.</p>
     <form id="invf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="flex:1;min-width:200px"><label class="lbl" for="inv1">Note (for you)</label><input class="in" id="inv1" name="note" maxlength="120" placeholder="e.g. Nextdoor: lost beagle, San Carlos"></div><button class="btn primary">Create link</button></form>
     <div id="invOut"></div><div id="invList" class="stack-sm"></div></div>
-    <h2>QR tag batches</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make new tag IDs for pre-printed QR tags. Send the spreadsheet to the printer: each row is one tag's ID (print it small under the QR) and the web address to put in its QR code. Whoever scans a new tag first is asked to link it to their pet.</p>
-    <form id="tbf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="min-width:110px"><label class="lbl" for="tb1">How many</label><input class="in" id="tb1" name="count" type="number" min="1" max="2000" value="100" required></div><div class="field" style="flex:1;min-width:180px"><label class="lbl" for="tb2">Label (for you)</label><input class="in" id="tb2" name="label" placeholder="e.g. Farmers market, Dec"></div><button class="btn primary">Make batch + download</button></form>
-    <div id="tbList" class="stack-sm"></div></div>
+    <h2>Reported posts</h2><p class="small muted" style="margin:-6px 0 0">A post is hidden automatically after 3 reports.</p><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div>
     <h2>Premium waitlist</h2><div id="admW" class="card pad"></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
   $("#admBackup").onclick = async () => {
     try { const data = await S.P.admin.backup(); await S.P.download("trackmypet-backup-" + new Date().toISOString().slice(0, 10) + ".json", new Blob([JSON.stringify(data)], { type: "application/json" })); }
@@ -2068,12 +2105,25 @@ routes.admin = async function () {
   const saveCsv = (name, csv) => S.P.download(name, new Blob([csv], { type: "text/csv" }));
   const drawBatches = async () => {
     const bs = await S.P.admin.tagBatches().catch(() => []);
-    $("#tbList").innerHTML = bs.length ? bs.map((b) => `<div class="row between" style="gap:8px;flex-wrap:wrap"><span><b>${esc(b.label)}</b> <span class="small muted">· ${b.count} tags · ${b.claimed} linked · ${timeAgo(b.at)}</span></span><button class="btn sm" data-csv="${esc(b.batch)}" data-label="${esc(b.label)}">Download spreadsheet</button></div>`).join("") : `<span class="small muted">No batches yet.</span>`;
-    $$("[data-csv]").forEach((x) => (x.onclick = async () => { try { await saveCsv(`trackmypet-tags-${x.dataset.label.replace(/[^A-Za-z0-9-]+/g, "-")}.csv`, await S.P.admin.tagBatchCsv(x.dataset.csv)); } catch (e) { toast(e.message || "Couldn't download"); } }));
+    $("#tbList").innerHTML = bs.length ? bs.map((b) => `<div class="batchrow"><span><b>${esc(b.label)}</b> <span class="small muted">· ${b.count} tags · ${b.claimed} linked · ${timeAgo(b.at)}</span></span>
+      <span class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm primary" data-b2in="${esc(b.batch)}" data-label="${esc(b.label)}">${ico("print")} Print sheet, 2 in. for laminating (PDF)</button><button class="btn sm" data-bpdf="${esc(b.batch)}" data-label="${esc(b.label)}">${ico("print")} Print sheet, 30 mm (PDF)</button><button class="btn sm" data-bsvg="${esc(b.batch)}" data-label="${esc(b.label)}">QR images for print shop (SVG)</button><button class="btn sm" data-csv="${esc(b.batch)}" data-label="${esc(b.label)}">Spreadsheet (CSV)</button><button class="btn sm ghost danger" data-bdel="${esc(b.batch)}" data-label="${esc(b.label)}" data-count="${b.count}" data-claimed="${b.claimed}">${ico("trash")} ${b.claimed ? `Delete ${b.count - b.claimed} unused` : "Delete"}</button></span></div>`).join("") : `<span class="small muted">No batches yet.</span>`;
+    const fname = (x, ext) => `trackmypet-tags-${x.dataset.label.replace(/[^A-Za-z0-9-]+/g, "-")}.${ext}`;
+    const rowsOf = async (batch) => String(await S.P.admin.tagBatchCsv(batch)).trim().split("\n").slice(1).map((l) => { const [id, url] = l.split(","); return { id, url }; });
+    $$("[data-csv]").forEach((x) => (x.onclick = async () => { try { await saveCsv(fname(x, "csv"), await S.P.admin.tagBatchCsv(x.dataset.csv)); } catch (e) { toast(e.message || "Couldn't download"); } }));
+    $$("[data-b2in]").forEach((x) => (x.onclick = async () => { try { toast("Making the print sheet…"); await S.P.download(fname(x, "2in.pdf"), await PrintKit.batchSheet2inPdf(await rowsOf(x.dataset.b2in), x.dataset.label)); } catch (e) { console.error(e); toast(e.message || "Couldn't make the PDF"); } }));
+    $$("[data-bpdf]").forEach((x) => (x.onclick = async () => { try { toast("Making the print sheet…"); await S.P.download(fname(x, "pdf"), await PrintKit.batchSheetPdf(await rowsOf(x.dataset.bpdf), x.dataset.label)); } catch (e) { console.error(e); toast(e.message || "Couldn't make the PDF"); } }));
+    $$("[data-bdel]").forEach((x) => (x.onclick = () => {
+      const unused = +x.dataset.count - +x.dataset.claimed, used = +x.dataset.claimed;
+      if (!unused) { toast("Every tag in this batch is in use, so there's nothing to delete."); return; }
+      confirmBox(used ? `Delete ${unused} unused tags from “${x.dataset.label}”?` : `Delete batch “${x.dataset.label}”?`,
+        `${used ? `The ${used} tag${used > 1 ? "s" : ""} already linked to pets keep working. ` : ""}The ${unused} unused tag ID${unused > 1 ? "s" : ""} will be cancelled: if any were already printed, scanning them will say the tag was cancelled instead of letting someone link it. This can't be undone.`,
+        "Delete", async () => { const ok = await guard(() => S.P.admin.deleteTagBatch(x.dataset.bdel)); if (ok) { toast(used ? `Deleted ${unused} unused tags` : "Batch deleted"); drawBatches(); } });
+    }));
+    $$("[data-bsvg]").forEach((x) => (x.onclick = async () => { try { await S.P.download(fname(x, "svg"), new Blob([PrintKit.batchSheetSvg(await rowsOf(x.dataset.bsvg))], { type: "image/svg+xml" })); } catch (e) { toast(e.message || "Couldn't make the file"); } }));
   };
   $("#tbf").addEventListener("submit", async (e) => {
     e.preventDefault(); const d = formData(e.target), btn = e.target.querySelector("button"); btn.disabled = true;
-    try { const csv = await S.P.admin.tagBatch(+d.count, d.label); await saveCsv(`trackmypet-tags-${(d.label || "batch").replace(/[^A-Za-z0-9-]+/g, "-")}.csv`, csv); toast(`Made ${d.count} tag IDs`); drawBatches(); }
+    try { await S.P.admin.tagBatch(+d.count, d.label); toast(`Made ${d.count} tag IDs. Download them below.`); e.target.reset(); await drawBatches(); }
     catch (ex) { toast(ex.message || "Couldn't make the batch"); }
     btn.disabled = false;
   });
