@@ -339,3 +339,12 @@ div.poster-photo{display:grid;place-items:center}
 .post.kind-lost .media{box-shadow:none}
 .post.kind-lost .media::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 4px var(--red);pointer-events:none}
 @media(max-width:760px){.media{border-radius:0}}
+/* bouncy wordmark (matches brand/logo-horizontal.svg) */
+.brand .wm{font-family:var(--disp);font-weight:700;font-size:23px;letter-spacing:-.01em;display:inline-flex}
+.brand .wm i{font-style:normal;display:inline-block}
+.brand .wm i:nth-child(1){color:var(--ink)}
+.brand .wm i:nth-child(2){color:var(--coral,#ff6b4a);transform:translateY(1.5px) rotate(-3deg)}
+.brand .wm i:nth-child(3){color:var(--teal-ink)}
+.brand svg{width:42px;height:42px;transition:transform .25s}
+.brand:hover svg{transform:rotate(-8deg) scale(1.05)}
+@media(prefers-reduced-motion:reduce){.brand:hover svg{transform:none}}

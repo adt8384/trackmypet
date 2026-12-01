@@ -3,7 +3,7 @@
   python3 scripts/make_brand.py [BASE_URL] [COUNT]
 
 Writes to brand/:
-  logo-mark.svg / .png        colour mark (collar tag + location pin + paw)
+  logo-mark.svg / .png        colour mark ("Pip": puppy-pin on a collar tag)
   logo-mark-mono.svg          one colour, for engraving / stamps
   logo-horizontal.svg / .png  mark + wordmark (lettering outlined, no font needed)
   tags/front.svg              30 mm ID-tag front, one colour, engraving-ready (mm units)
@@ -40,51 +40,69 @@ def text_path(txt, font_file, size, x=0, y=0, tracking=0):
     return pen.getCommands(), cx - tracking
 
 # ------------------------------------------------------------------ the mark
-# A round collar tag (with its ring hole), a location pin, a paw inside the pin, and a live-signal arc.
-PAW = ("M100 96c-11.5 0-20.5 10.6-20.5 18.6 0 6.6 5.9 9.6 11 9.6 4.4 0 6.2-2.5 9.5-2.5s5.1 2.5 9.5 2.5c5.1 0 11-3 11-9.6"
-       " 0-8-9-18.6-20.5-18.6z M82.4 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z M104.8 86.8a6.4 8.2 0 1 0 12.8 0a6.4 8.2 0 1 0 -12.8 0z"
-       " M70.2 99a5.6 7.2 -20 1 0 11.2 0a5.6 7.2 -20 1 0 -11.2 0z M118.6 99a5.6 7.2 20 1 0 11.2 0a5.6 7.2 20 1 0 -11.2 0z")
-PIN = "M100 52c-26 0-46 19.6-46 45.2C54 128 100 166 100 166s46-38 46-68.8C146 71.6 126 52 100 52z"
+# "Pip": a puppy whose head is a location pin, sitting on a round collar tag (with its ring hole).
+PINK = "#ff8fa3"
 DISC = "M100 14a86 86 0 1 1 0 172a86 86 0 1 1 0-172z M100 23a9 9 0 1 0 0 18a9 9 0 1 0 0-18z"  # disc with ring hole
+HEAD = "M100 54c-27 0-47 20-47 46C53 130 100 170 100 170s47-40 47-70C147 74 127 54 100 54z"   # pin = head, point = chin
+EARL = "M86 57C62 46 38 60 38 92c0 17 16 22 24 9c6-10 7-26 24-44z"
+EARR = "M114 57C138 46 162 60 162 92c0 17-16 22-24 9c-6-10-7-26-24-44z"
+EYES = "M77.5 93a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0-15 0z M107.5 93a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0-15 0z"
+NOSE = "M91 105q9-4 18 0q-2 8-9 10q-7-2-9-10z"
+MOUTH = "M100 115v4M89 119q5.5 6 11 0q5.5 6 11 0"
+TILT = 'transform="rotate(-7 100 112)"'
+
+def pup(shadow=True):
+    sh = f'<path d="{HEAD}" fill="{NAVY}" opacity=".2" transform="translate(3 6)"/>' if shadow else ""
+    return (f'<g {TILT}>{sh}<path d="{HEAD}" fill="{YELLOW}"/><path d="{EARL}" fill="{CORAL}"/><path d="{EARR}" fill="{CORAL}"/>'
+            f'<circle cx="74" cy="110" r="7" fill="{CORAL}" opacity=".45"/><circle cx="126" cy="110" r="7" fill="{CORAL}" opacity=".45"/>'
+            f'<path d="{EYES}" fill="{NAVY}"/><circle cx="87.6" cy="90.4" r="2.6" fill="#fff"/><circle cx="117.6" cy="90.4" r="2.6" fill="#fff"/>'
+            f'<path d="M93.5 120.5q0 13 6.5 13q6.5 0 6.5-13z" fill="{PINK}"/><path d="M100 122v7" stroke="#e86a82" stroke-width="1.6" stroke-linecap="round"/>'
+            f'<path d="{NOSE}" fill="{NAVY}"/>'
+            f'<path d="{MOUTH}" fill="none" stroke="{NAVY}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></g>')
 
 def mark(color=True, size=None):
     w = f' width="{size}" height="{size}"' if size else ""
     if color:
-        body = (f'<path d="{DISC}" fill="{DEEP}" fill-rule="evenodd"/>'
-                f'<path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="{YELLOW}" stroke-width="7" stroke-linecap="round"/>'
-                f'<path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="{CORAL}" stroke-width="7" stroke-linecap="round"/>'
-                f'<path d="{PIN}" fill="{NAVY}" opacity=".18" transform="translate(3 5)"/>'
-                f'<path d="{PIN}" fill="{YELLOW}"/><path d="{PAW}" fill="{NAVY}"/>')
-    else:  # one colour: everything that's "ink" gets engraved
-        body = (f'<path d="{DISC} M100 22a78 78 0 1 0 0.01 0z" fill="#000" fill-rule="evenodd" opacity="0"/>'
-                f'<circle cx="100" cy="100" r="82" fill="none" stroke="#000" stroke-width="8"/>'
+        body = f'<path d="{DISC}" fill="{DEEP}" fill-rule="evenodd"/>{pup()}'
+    else:  # one colour for engraving: tag rim, solid head + ears, face knocked out
+        body = (f'<circle cx="100" cy="100" r="82" fill="none" stroke="#000" stroke-width="8"/>'
                 f'<circle cx="100" cy="32" r="9" fill="none" stroke="#000" stroke-width="4"/>'
-                f'<path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="#000" stroke-width="7" stroke-linecap="round"/>'
-                f'<path d="{PIN} {PAW}" fill="#000" fill-rule="evenodd"/>')
+                f'<g {TILT}><path d="{EARL} {EARR}" fill="#000"/>'
+                f'<path d="{HEAD}" fill="#fff" stroke="#000" stroke-width="7" stroke-linejoin="round"/>'
+                f'<path d="{EYES} {NOSE}" fill="#000"/>'
+                f'<path d="{MOUTH}" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></g>')
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"{w}>{body}</svg>'
 
 def app_icon():
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="ib" x1="0" y1="0" x2="1" y2="1">'
             f'<stop offset="0" stop-color="#19d3e3"/><stop offset="1" stop-color="#0096b4"/></linearGradient></defs>'
             f'<rect width="200" height="200" fill="url(#ib)"/>'
-            f'<g transform="translate(100 108) scale(1.08) translate(-100 -108)">'
-            f'<path d="M148 50a62 62 0 0 1 16 30" fill="none" stroke="{YELLOW}" stroke-width="7" stroke-linecap="round"/>'
-            f'<path d="M154 42a76 76 0 0 1 22 40" fill="none" stroke="{CORAL}" stroke-width="7" stroke-linecap="round"/>'
-            f'<path d="{PIN}" fill="{NAVY}" opacity=".22" transform="translate(3 6)"/>'
-            f'<path d="{PIN}" fill="{YELLOW}"/><path d="{PAW}" fill="{NAVY}"/></g></svg>')
+            f'<g transform="translate(100 104) scale(1.12) translate(-100 -112)">{pup()}</g></svg>')
+
+# Bouncy wordmark: rounded Fredoka, letters hop a little, three brand colours.
+HOP = [(0, -2), (-3, 1.5), (1, -1), (-2, 2), (2.5, -1.5)]
+def bouncy(word, font, size, x, y, color, seed=0):
+    out, cx = [], x
+    for i, ch in enumerate(word):
+        dy, rot = HOP[(i + seed) % len(HOP)]
+        d, w = text_path(ch, font, size, 0, 0)
+        out.append(f'<path d="{d}" fill="{color}" transform="translate({cx:.1f} {y + dy:.1f}) rotate({rot} {w / 2:.1f} {-size * .35:.1f})"/>')
+        cx += w - size * .01
+    return "".join(out), cx - x
 
 def horizontal():
-    d1, w1 = text_path("Track", "figtree-latin-800-normal.woff", 92, 218, 132)
-    d2, w2 = text_path("MyPet", "figtree-latin-800-normal.woff", 92, 218 + w1, 132)
-    W = int(218 + w1 + w2 + 10)
+    F = "fredoka-latin-700-normal.woff"
+    a, w1 = bouncy("Track", F, 96, 222, 134, NAVY)
+    b, w2 = bouncy("My", F, 96, 222 + w1 + 2, 134, CORAL, 2)
+    c, w3 = bouncy("Pet", F, 96, 222 + w1 + w2 + 4, 134, TEAL, 4)
+    W = int(222 + w1 + w2 + w3 + 16)
     inner = mark().split(">", 1)[1].rsplit("</svg>", 1)[0]
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 200" width="{W}" height="200">'
-            f'<g>{inner}</g><path d="{d1}" fill="{NAVY}"/><path d="{d2}" fill="{TEAL}"/></svg>')
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 200" width="{W}" height="200"><g>{inner}</g>{a}{b}{c}</svg>'
 
 # ------------------------------------------------------------------ 30 mm engraving art (units = mm)
 def tag_front():
     inner = mark(color=False).split(">", 1)[1].rsplit("</svg>", 1)[0]
-    d, w = text_path("TrackMyPet", "figtree-latin-800-normal.woff", 3.4, 0, 0)
+    d, w = text_path("TrackMyPet", "fredoka-latin-700-normal.woff", 3.5, 0, 0)
     d2, w2 = text_path("SCAN IF FOUND", "figtree-latin-700-normal.woff", 2.0, 0, 0, tracking=0.25)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30" width="30mm" height="30mm">'
             f'<circle cx="15" cy="15" r="14.9" fill="none" stroke="#ff0000" stroke-width="0.05"/>'  # red hairline = cut/blank outline, not engraved
