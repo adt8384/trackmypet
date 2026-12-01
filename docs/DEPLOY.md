@@ -97,3 +97,17 @@ Point `server.url` in `capacitor.config.json` at your deployed `PUBLIC_URL`, and
 - **Photos:** store originals in object storage (S3/R2) and keep only thumbnails in rows.
 - **Matching at scale:** pre-filter candidates with image embeddings (e.g. a pet re-identification model or CLIP vectors in pgvector), then run the Claude vision comparison on the top 8 — the same two-stage flow `runFoundMatch()` uses today.
 - **Abuse:** rate-limit posting and notifications; let users report posts; never show microchip numbers publicly (already hidden by the API).
+
+
+## Move to Postgres (recommended before launch)
+
+1. Render → **New → Postgres**. Same **region** as the trackmypet service. Instance type **Basic-256mb** ($6/month).
+   Don't use Free: it is deleted after 30 days and has no backups.
+2. When it is ready, copy its **Internal Database URL**.
+3. trackmypet service → **Environment** → add `DATABASE_URL` = that URL → **Save**.
+4. On the next start the server sees an empty database and **copies everything from `/var/data/db.json` into it**
+   (accounts, logins, pets, posts, tags). The log says `copied N records … into Postgres`. The file stays on the disk as a backup.
+5. Check `https://YOUR-SERVER/api/health` shows `"storage":"postgres"`.
+
+Keep the disk: the server also writes a **daily JSON backup** to `/var/data/backups/` (last 7 days), and admins can
+download a full backup any time from **Review reports → Download backup**.

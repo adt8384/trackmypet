@@ -128,6 +128,13 @@ post("p-reunited", type="lost", authorId="demo-leo", authorName="Leo M.", petId=
 post("p-reunited2", type="lost", authorId="demo-ana", authorName="Ana G.", petId="bella", petName="Bella", species="dog", text="Bella jumped the back fence during fireworks.", where="Stafford Park, Redwood City", when="2 weeks ago", neighborhood=RC, zip=RCZ, status="reunited", resolvedAt=now - 300 * H, createdAt=now - 310 * H,
      comments=[dict(by="demo-priya", name="Priya S.", kind="sighting", text="Husky with an orange collar at the Belmont Sports Complex!", where="Belmont Sports Complex", at=now - 306 * H)])
 
+COORDS = {'Alley behind Laurel St & Arroyo Ave': (37.5049, -122.2629), 'Cedar St near Arroyo Ave': (37.5036, -122.2662), 'Twin Pines Park, Belmont': (37.5193, -122.2788), 'Old County Rd & Ralston Ave': (37.5201, -122.2745), 'Hudson St near Brewster Ave': (37.4876, -122.2335), 'Brittan Ave & Alameda de las Pulgas': (37.4958, -122.2703), 'San Carlos Caltrain station': (37.5076, -122.2601), 'Elm St & Holly St': (37.5003, -122.2521), 'Stafford Park, Redwood City': (37.4789, -122.2352), 'Belmont Sports Complex': (37.5139, -122.2618)}
+# approximate map pins for the sample posts and sightings
+for _p in out["posts"].values():
+    if _p.get("where") in COORDS: _p["lat"], _p["lng"] = COORDS[_p["where"]]
+    for _c in _p.get("comments", []):
+        if _c.get("where") in COORDS: _c["lat"], _c["lng"] = COORDS[_c["where"]]
+
 os.makedirs("scripts", exist_ok=True)
 json.dump(out, open("scripts/seed.json", "w"))
 print({k: len(v) for k, v in out.items()}, os.path.getsize("scripts/seed.json") // 1024, "KB")

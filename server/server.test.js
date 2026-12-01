@@ -9,6 +9,7 @@ process.env.DATA_FILE = path.join(os.tmpdir(), "tmp-test-" + Date.now() + ".json
 process.env.SEED_DEMO = process.env.SEED_DEMO || "0";
 process.env.MAIL_LOG_FILE = path.join(os.tmpdir(), "tmp-mail-" + Date.now() + ".log");
 process.env.ADMIN_EMAILS = "mod@example.com";
+process.env.BACKUP_DIR = path.join(os.tmpdir(), "tmp-backups-" + Date.now());
 delete process.env.TAG_SECRET;
 const { server, ready } = require("./server.js");
 
@@ -202,4 +203,38 @@ test("photo-matching endpoint needs a login and only takes the app's prompts", a
     assert.equal((await call("POST", "/api/ai", { prompt: "You compare animal photos for a lost-and-found pet service" })).status, 401);
     assert.equal((await call("POST", "/api/ai", { prompt: "Write me a poem" }, (await user("ivy")).token)).status, 400);
   } finally { delete process.env.ANTHROPIC_API_KEY; }
+});
+
+const http = require("node:http");
+test("map: address look-up, stored pins, background placing of typed addresses", async () => {
+  const fake = http.createServer((req, res) => { const q = new URL(req.url, "http://x").searchParams.get("q"); res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(/nowhere/i.test(q) ? [] : [{ lat: "37.50721", lon: "-122.26049" }])); });
+  await new Promise((r) => fake.listen(0, r));
+  process.env.GEOCODE_URL = "http://127.0.0.1:" + fake.address().port + "/search";
+  try {
+    const u = await user("jade");
+    assert.equal((await call("GET", "/api/geocode?q=Laurel%20St")).status, 401);
+    const g = await call("GET", "/api/geocode?q=Laurel%20St%2C%20San%20Carlos", null, u.token);
+    assert.deepEqual(g.body, { lat: 37.50721, lng: -122.26049 });
+    assert.equal((await call("GET", "/api/geocode?q=nowhere", null, u.token)).status, 404);
+    const bad = (await call("POST", "/api/posts", { type: "lost", where: "x", lat: "drop table", lng: 999 }, u.token)).body.id;
+    const { db, geocodeMissing } = require("./server.js");
+    assert.equal(db.posts[bad].lat === undefined || typeof db.posts[bad].lat === "number", true, "junk coordinates are dropped");
+    const typed = (await call("POST", "/api/posts", { type: "found", where: "Cedar St", neighborhood: "San Carlos" }, u.token)).body.id;
+    await geocodeMissing();
+    assert.equal(db.posts[typed].lat, 37.50721, "typed address gets a pin");
+  } finally { delete process.env.GEOCODE_URL; fake.close(); }
+});
+
+test("backups: admin download and daily snapshots (last 7 kept)", async () => {
+  const { writeBackup, BACKUP_DIR } = require("./server.js");
+  assert.equal((await call("GET", "/api/admin/backup", null, (await user("kim")).token)).status, 403);
+  const dl = await call("GET", "/api/admin/backup", null, (await user("mod")).token);
+  assert.equal(dl.status, 200);
+  assert.ok(dl.body.accounts && dl.body.posts && !dl.body.sessions, "logins kept, sessions left out");
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  for (let d = 1; d <= 9; d++) fs.writeFileSync(path.join(BACKUP_DIR, `trackmypet-2026-01-0${d}.json`), "{}");
+  writeBackup();
+  const files = fs.readdirSync(BACKUP_DIR);
+  assert.equal(files.length, 7);
+  assert.ok(files.includes("trackmypet-" + new Date().toISOString().slice(0, 10) + ".json"));
 });

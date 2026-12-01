@@ -237,6 +237,7 @@ function route() {
   const [name, ...rest] = h.split("-");
   const arg = rest.join("-");
   const r = routes[name] ? name : "feed";
+  if (r !== "map") S.mapRefresh = null;
   $$("#nav a, #tabs a").forEach((a) => a.classList.toggle("on", a.dataset.r === r));
   try { routes[r](arg); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card pad">Something went wrong showing this page.</div>`; }
   renderRail();
@@ -248,6 +249,7 @@ function rerender() {
   const r = currentRoute();
   const modalOpen = !$("#modal").hidden && $("#modalBody").children.length;
   const scanReady = (r === "scan" || r === "qr") && $("#sm");
+  if (r === "map" && S.mapRefresh && $("#bigmap")) { S.mapRefresh(); renderRail(); updateBell(); return; }
   if (modalOpen || STATIC_ROUTES.has(r) || scanReady) { renderRail(); updateBell(); return; }
   const draft = $("#compose") ? $("#compose").value : null, y = window.scrollY;
   const open = $$("details[open][id]").map((d) => d.id);
@@ -389,6 +391,7 @@ routes.feed = function () {
     ${verifyBanner()}
     ${S.P.auth && !S.me ? guestHero() : ""}
     ${S.filter === "all" && !S.q ? missingBoard() : ""}
+    <a class="btn mapcta" href="#map">${ico("pin")} See lost &amp; found pets on the map</a>
     <div class="card pad stack-sm composer-card">
       <div class="composer">${avatar(S.me, me ? me.displayName : "?")}<textarea id="compose" rows="1" placeholder="Share a sighting or ask your neighbours…"></textarea></div>
       <div class="row between">
@@ -430,16 +433,18 @@ function composePost(type) {
     <div class="grid2"><div class="field"><label class="lbl" for="sp">Species</label><select class="in" id="sp" name="species"><option>dog</option><option>cat</option><option>bird</option><option>rabbit</option><option>other</option></select></div>
     <div class="field"><label class="lbl" for="wh">Seen at</label><input class="in" id="wh" name="where" required placeholder="e.g. Oak St & 4th Ave"></div></div>
     <div class="field"><label class="lbl" for="wn">When</label><input class="in" id="wn" name="when" placeholder="e.g. Today, 7:40 am"></div>` : ""}
+    ${type === "sighting" ? pinField("pf") : ""}
     <div class="field"><label class="lbl" for="tx">Message</label><textarea class="in" id="tx" name="text" required>${esc(text)}</textarea></div>
     ${pickerHtml("Photo (optional)")}
     <div class="grid2"><div class="field"><label class="lbl" for="nb">Neighbourhood</label><input class="in" id="nb" name="neighborhood" value="${esc(me.neighborhood || "")}"></div>
     <div class="field"><label class="lbl" for="zp">ZIP / postcode</label><input class="in" id="zp" name="zip" value="${esc(me.zip || "")}"></div></div>
     <button class="btn primary">Post to neighbourhood</button></form>`, (root) => {
     const photos = photoPicker($(".photo-field", root), 1);
+    bindPin("pf");
     $("#pf").addEventListener("submit", async (e) => {
       e.preventDefault();
       const d = formData(e.target);
-      const ok = await guard(() => S.P.add("posts", { type, authorId: S.me, authorName: me.displayName || S.platformName || "Neighbour", text: d.text, species: d.species || "", where: d.where || "", when: d.when || "", neighborhood: d.neighborhood, zip: d.zip, photo: photos()[0] || "", comments: [], status: "open", createdAt: now() }), "Posted to your neighbourhood");
+      const ok = await guard(() => S.P.add("posts", { ...coords(d), type, authorId: S.me, authorName: me.displayName || S.platformName || "Neighbour", text: d.text, species: d.species || "", where: d.where || "", when: d.when || "", neighborhood: d.neighborhood, zip: d.zip, photo: photos()[0] || "", comments: [], status: "open", createdAt: now() }), "Posted to your neighbourhood");
       if (ok) { closeModal(); if ($("#compose")) $("#compose").value = ""; }
     });
   });
@@ -508,13 +513,15 @@ function sightingForm(p) {
     <div class="field"><label class="lbl" for="w2">When?</label><input class="in" id="w2" name="when" value="Just now"></div>
     <div class="field"><label class="lbl" for="w3">Details</label><textarea class="in" id="w3" name="text" placeholder="Direction heading, behaviour, is someone holding them?"></textarea></div>
     ${pickerHtml("Photo (optional)")}
+    ${pinField("sf")}
     <div class="grid2"><div class="field"><label class="lbl" for="w4">Your phone</label><input class="in" id="w4" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="w5">Your e-mail</label><input class="in" id="w5" name="email" type="email" value="${esc(me.email || "")}"></div></div>
     <button class="btn primary">Send sighting to owner</button></form>`, (root) => {
     const photos = photoPicker($(".photo-field", root), 1);
+    bindPin("sf");
     $("#sf").addEventListener("submit", async (e) => {
       e.preventDefault(); const d = formData(e.target);
       const ok = await guard(async () => {
-        await appendComment(p, { by: S.me, name: me.displayName || "Neighbour", text: [d.when, d.text].filter(Boolean).join(" — "), where: d.where, photo: photos()[0] || "", at: now(), kind: "sighting" });
+        await appendComment(p, { ...coords(d), by: S.me, name: me.displayName || "Neighbour", text: [d.when, d.text].filter(Boolean).join(" — "), where: d.where, photo: photos()[0] || "", at: now(), kind: "sighting" });
         await notify(p.authorId, { kind: "sighting", title: `Sighting: ${p.petName || pet.name || "your pet"} seen at ${d.where}`, body: [d.when, d.text].filter(Boolean).join(" — "), postId: p.id, petId: p.petId || "", fromName: me.displayName || "Neighbour", fromPhone: d.phone, fromEmail: d.email });
       }, "Sighting sent — thank you!");
       if (ok) closeModal();
@@ -713,16 +720,18 @@ function lostForm(pet) {
     <div class="grid2"><div class="field"><label class="lbl" for="l2">When?</label><input class="in" id="l2" name="when" required value="${esc(new Date().toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }))}"></div>
     <div class="field"><label class="lbl" for="l3">Reward (optional)</label><input class="in" id="l3" name="reward" placeholder="$200"></div></div>
     <div class="grid2"><div class="field"><label class="lbl" for="l4">Neighbourhood</label><input class="in" id="l4" name="neighborhood" required value="${esc(pet.neighborhood || me.neighborhood || "")}"></div><div class="field"><label class="lbl" for="l5">ZIP / postcode</label><input class="in" id="l5" name="zip" value="${esc(pet.zip || me.zip || "")}"></div></div>
+    ${pinField("lf")}
     <div class="field"><label class="lbl" for="l6">Message to neighbours</label><textarea class="in" id="l6" name="text" placeholder="Please check garages and sheds. Don't chase — call me instead.">${esc(pet.markings ? "Please don't chase — " + pet.markings : "")}</textarea></div>
     ${myTagFor(pet) ? `<label class="check"><input type="checkbox" name="lostMode" checked> Turn on Lost Mode for tag ${esc(pet.tagId)} (location every 10 seconds)</label>` : ""}
     <label class="check"><input type="checkbox" name="flyer" checked> Make a printable flyer now</label>
     <button class="btn red" id="lfGo">Send lost alert</button></form>`, () => {
+    bindPin("lf");
     $("#lf").addEventListener("submit", async (e) => {
       e.preventDefault(); const d = formData(e.target);
       $("#lfGo").disabled = true; $("#lfGo").textContent = "Alerting neighbours…";
       const c = pet.contact || {};
       const postId = await guard(async () => {
-        const id = await S.P.add("posts", { type: "lost", authorId: S.me, authorName: me.displayName || "Owner", petId: pet.id, petName: pet.name, species: pet.species, text: d.text, where: d.where, when: d.when, reward: d.reward, neighborhood: d.neighborhood, zip: d.zip, contact: { phone: c.showPhone ? c.phone : "", email: c.showEmail ? c.email : "" }, comments: [], status: "open", createdAt: now() });
+        const id = await S.P.add("posts", { ...coords(d), type: "lost", authorId: S.me, authorName: me.displayName || "Owner", petId: pet.id, petName: pet.name, species: pet.species, text: d.text, where: d.where, when: d.when, reward: d.reward, neighborhood: d.neighborhood, zip: d.zip, contact: { phone: c.showPhone ? c.phone : "", email: c.showEmail ? c.email : "" }, comments: [], status: "open", createdAt: now() });
         await S.P.update("pets", pet.id, { status: "lost", lostInfo: { lastSeen: d.where, lastSeenAt: d.when, reward: d.reward, notes: d.text, since: now(), postId: id }, updatedAt: now() });
         if (d.lostMode && pet.tagId) await S.P.update("tags", pet.tagId, { lostMode: true });
         return id;
@@ -766,6 +775,7 @@ routes.found = function () {
       <div class="grid2"><div class="field"><label class="lbl" for="f1">Species</label><select class="in" id="f1" name="species"><option>dog</option><option>cat</option><option>bird</option><option>rabbit</option><option>other</option></select></div>
       <div class="field"><label class="lbl" for="f2">Colour / description</label><input class="in" id="f2" name="description" placeholder="e.g. black cat, white chest, red collar"></div></div>
       <div class="field"><label class="lbl" for="f3">Where did you find them?</label><div class="row" style="flex-wrap:nowrap"><input class="in" id="f3" name="where" required placeholder="Street, park or landmark"><button type="button" class="btn sm" id="f3loc" style="flex:none">Use my location</button></div></div>
+      ${pinField("ff")}
       <div class="grid2"><div class="field"><label class="lbl" for="f4">Neighbourhood</label><input class="in" id="f4" name="neighborhood" value="${esc(me.neighborhood || "")}"></div><div class="field"><label class="lbl" for="f5">ZIP / postcode</label><input class="in" id="f5" name="zip" value="${esc(me.zip || "")}"></div></div>
       <div class="field"><label class="lbl" for="f6">Is the pet with you now?</label><select class="in" id="f6" name="custody"><option value="with me">Yes, safe with me</option><option value="seen only">No, just seen</option><option value="at shelter/vet">Taken to a shelter or vet</option></select></div>
       <div class="grid2"><div class="field"><label class="lbl" for="f7">Your phone</label><input class="in" id="f7" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="f8">Your e-mail</label><input class="in" id="f8" name="email" type="email" value="${esc(me.email || "")}"></div></div>
@@ -775,12 +785,9 @@ routes.found = function () {
     <div id="matchOut"></div>
   </div>`;
   const photos = photoPicker($(".photo-field"), 2);
-  $("#f3loc").onclick = async () => {
-    const p = window.Native ? await Native.locate() : null;
-    if (!p) { toast("Location isn't available — type the street or landmark"); return; }
-    const f = $("#f3"); f.value = (f.value ? f.value + " " : "") + `(GPS ${p.lat}, ${p.lng})`;
-  };
-  $("#ff").addEventListener("submit", async (e) => {
+  $("#f3loc").onclick = () => { $("#pin-ff").open = true; $("#pin-ff [data-pin-here]").click(); };
+  bindPin("ff");
+    $("#ff").addEventListener("submit", async (e) => {
     e.preventDefault();
     const d = formData(e.target), ph = photos();
     if (!ph.length) { toast("Add a photo so we can match it"); return; }
@@ -831,7 +838,7 @@ async function runFoundMatch(d, ph) {
     setStep(3);
     let postId = "";
     if (d.post) {
-      postId = await S.P.add("posts", { type: "found", authorId: S.me, authorName: me.displayName || "Finder", species: (desc && desc.species) || d.species, description: d.description || (desc && desc.summary) || "", text: `Pet is ${d.custody}.`, where: d.where, when: new Date().toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), neighborhood: d.neighborhood, zip: d.zip, photo: ph[0], contact: { phone: d.phone, email: d.email }, comments: [], status: "open", matchSummary: alerts.length ? `Photo matcher alerted ${alerts.length} owner${alerts.length > 1 ? "s" : ""}.` : "", createdAt: now() });
+      postId = await S.P.add("posts", { ...coords(d), type: "found", authorId: S.me, authorName: me.displayName || "Finder", species: (desc && desc.species) || d.species, description: d.description || (desc && desc.summary) || "", text: `Pet is ${d.custody}.`, where: d.where, when: new Date().toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), neighborhood: d.neighborhood, zip: d.zip, photo: ph[0], contact: { phone: d.phone, email: d.email }, comments: [], status: "open", matchSummary: alerts.length ? `Photo matcher alerted ${alerts.length} owner${alerts.length > 1 ? "s" : ""}.` : "", createdAt: now() });
     }
     const alerted = new Set();
     for (const r of alerts) {
@@ -959,7 +966,7 @@ routes.alerts = function () {
 };
 
 /* ------------------------------------------------------------------ tags / live location */
-const DEFAULT_HOME = { lat: 47.6205, lng: -122.3493 };
+const DEFAULT_HOME = { lat: 37.5072, lng: -122.2605 }; // San Carlos, CA
 function metersBetween(a, b) {
   const R = 6371000, toR = Math.PI / 180;
   const dLat = (b.lat - a.lat) * toR, dLng = (b.lng - a.lng) * toR;
@@ -1318,6 +1325,133 @@ routes.logout = function () {
 };
 
 
+
+/* ------------------------------------------------------------------ map (Leaflet + OpenStreetMap) */
+let leafletP = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (leafletP) return leafletP;
+  leafletP = new Promise((res, rej) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "vendor/leaflet/leaflet.css"; document.head.appendChild(css);
+    const js = document.createElement("script"); js.src = "vendor/leaflet/leaflet.js"; js.onload = () => res(window.L); js.onerror = () => { leafletP = null; rej(new Error("map library didn't load")); };
+    document.head.appendChild(js);
+  });
+  return leafletP;
+}
+function baseLayer(L) {
+  return L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' });
+}
+const hasXY = (o) => o && typeof o.lat === "number" && typeof o.lng === "number";
+function coords(d) {
+  const lat = parseFloat(d.lat), lng = parseFloat(d.lng);
+  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat: +lat.toFixed(5), lng: +lng.toFixed(5) } : {};
+}
+function mapCenter() {
+  const me = myProfile() || {};
+  const near = S.posts.filter((p) => hasXY(p) && (!me.zip || sameArea(p, me)));
+  if (near.length) return { lat: near.reduce((t, p) => t + p.lat, 0) / near.length, lng: near.reduce((t, p) => t + p.lng, 0) / near.length };
+  return DEFAULT_HOME;
+}
+
+/* "Drop a pin" box for a form: hidden lat/lng inputs, opened on demand so the map only loads when used */
+function pinField(k) {
+  return `<details class="pinbox" id="pin-${k}"><summary>${ico("pin")} <span>Drop a pin on the map</span> <small class="muted">helps neighbours search the right spot</small></summary>
+    <div class="pinbar row"><button type="button" class="btn sm" data-pin-here>${ico("pin")} Use my location</button>${S.P && S.P.geocode ? `<button type="button" class="btn sm" data-pin-find>Find the address I typed</button>` : ""}</div>
+    <div class="pinmap" role="application" aria-label="Map: tap to place the pin, drag it to adjust"></div>
+    <p class="small muted pinnote" style="margin:6px 0 0">Tap the map to place the pin, then drag it to the exact spot.</p>
+    <input type="hidden" name="lat"><input type="hidden" name="lng"></details>`;
+}
+function bindPin(k) {
+  const box = document.getElementById("pin-" + k); if (!box) return;
+  const form = box.closest("form"), whereIn = form && form.querySelector('[name="where"]');
+  let map = null, marker = null;
+  const note = box.querySelector(".pinnote");
+  const set = (lat, lng, zoom) => {
+    box.querySelector('[name="lat"]').value = lat; box.querySelector('[name="lng"]').value = lng;
+    if (!map) return;
+    if (!marker) { marker = window.L.marker([lat, lng], { draggable: true, autoPan: true }).addTo(map); marker.on("dragend", () => { const p = marker.getLatLng(); set(p.lat, p.lng); }); }
+    else marker.setLatLng([lat, lng]);
+    if (zoom) map.setView([lat, lng], zoom);
+    box.querySelector("summary span").textContent = "Pin dropped";
+    note.textContent = "Pin set. Drag it to adjust.";
+  };
+  const open = async () => {
+    if (map) { setTimeout(() => map.invalidateSize(), 50); return; }
+    try {
+      const L = await loadLeaflet();
+      const c = mapCenter();
+      map = L.map(box.querySelector(".pinmap"), { zoomControl: true, attributionControl: true }).setView([c.lat, c.lng], 14);
+      baseLayer(L).addTo(map);
+      map.on("click", (e) => set(e.latlng.lat, e.latlng.lng));
+      setTimeout(() => map.invalidateSize(), 60);
+    } catch (e) { note.textContent = "The map couldn't load here. Typing the street or landmark is enough."; }
+  };
+  box.addEventListener("toggle", () => { if (box.open) open(); });
+  box.querySelector("[data-pin-here]").onclick = async () => {
+    const p = window.Native ? await Native.locate() : null;
+    if (!p) { toast("Location isn't available — tap the map instead"); return; }
+    box.open = true; await open(); set(p.lat, p.lng, 17);
+  };
+  const findBtn = box.querySelector("[data-pin-find]");
+  if (findBtn) findBtn.onclick = async () => {
+    const q = whereIn && whereIn.value.trim();
+    if (!q) { toast("Type the street or landmark first"); return; }
+    const me = myProfile() || {};
+    try {
+      const j = await S.P.geocode([q, me.neighborhood, me.zip].filter(Boolean).join(", "));
+      box.open = true; await open(); set(j.lat, j.lng, 17);
+    } catch (e) { toast(e.message || "Couldn't find that place — tap the map instead"); }
+  };
+}
+
+/* the Map page */
+const MAP_KINDS = [["lost", "Lost"], ["found", "Found"], ["sighting", "Sightings"], ["tags", "My live tags"]];
+routes.map = async function () {
+  S.mapOn = S.mapOn || { lost: true, found: true, sighting: true, tags: true };
+  $("#view").innerHTML = `<div class="stack mapwrap">
+    <div class="row between" style="flex-wrap:wrap;gap:10px"><h1 style="margin:0">Map</h1><a class="btn sm" href="#feed">${ico("chat")} Paw Feed list</a></div>
+    <div class="chips" role="group" aria-label="Show on map">${MAP_KINDS.map(([k, t]) => `<button type="button" class="mchip legend-${k} ${S.mapOn[k] ? "on" : ""}" aria-pressed="${S.mapOn[k]}" data-mk="${k}"><i aria-hidden="true"></i>${t}</button>`).join("")}</div>
+    <div id="bigmap" class="bigmap" role="region" aria-label="Map of lost pets, found pets and sightings"></div>
+    <p class="small muted" id="mapNote" style="margin:0"></p>
+  </div>`;
+  $$("[data-mk]").forEach((b) => (b.onclick = () => { S.mapOn[b.dataset.mk] = !S.mapOn[b.dataset.mk]; b.classList.toggle("on"); b.setAttribute("aria-pressed", S.mapOn[b.dataset.mk]); drawMarkers(); }));
+  let L;
+  try { L = await loadLeaflet(); } catch (e) { $("#bigmap").innerHTML = `<div class="pad muted">The map couldn't load here. Try the live site, or use the Paw Feed list.</div>`; return; }
+  if (!$("#bigmap")) return;
+  const c = mapCenter();
+  const map = L.map("bigmap").setView([c.lat, c.lng], 14);
+  baseLayer(L).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+  let fitted = false;
+  const dot = (kind, label) => L.divIcon({ className: "mk mk-" + kind, html: `<span>${esc(label)}</span>`, iconSize: [34, 34], iconAnchor: [17, 17], popupAnchor: [0, -16] });
+  const pop = (p, extra) => `<div class="mpop">${p.photo || (petById(p.petId) || {}).photos ? `<img src="${esc(p.photo || ((petById(p.petId) || {}).photos || [])[0] || "")}" alt="">` : ""}<b>${esc(p.type === "lost" ? "Lost: " + (p.petName || p.species || "pet") : p.type === "found" ? "Found " + (p.species || "pet") : "Sighting: " + (p.species || "animal"))}</b>${extra || ""}<div class="small">${ico("pin")} ${esc(p.where || "")}</div><div class="small muted">${timeAgo(p.createdAt)}</div><a href="#post-${esc(p.id)}">Open post</a></div>`;
+  function drawMarkers() {
+    layer.clearLayers();
+    const pts = []; let missing = 0;
+    for (const p of S.posts) {
+      if (p.status === "reunited" || p.hidden) continue;
+      const kind = p.type === "lost" ? "lost" : p.type === "found" ? "found" : p.type === "sighting" ? "sighting" : null;
+      if (kind && S.mapOn[kind]) {
+        if (hasXY(p)) { L.marker([p.lat, p.lng], { icon: dot(kind, kind === "lost" ? "!" : kind === "found" ? "✓" : "•"), title: p.petName || p.species || kind, keyboard: true }).bindPopup(pop(p)).addTo(layer); pts.push([p.lat, p.lng]); }
+        else if (p.where) missing++;
+      }
+      if (S.mapOn.sighting && p.type === "lost") for (const cm of p.comments || []) {
+        if (cm.kind === "sighting" && hasXY(cm)) { L.marker([cm.lat, cm.lng], { icon: dot("sighting", "•"), title: "Sighting of " + (p.petName || "a lost pet") }).bindPopup(`<div class="mpop"><b>Sighting of ${esc(p.petName || "a lost pet")}</b><div class="small">${esc(cm.text || "")}</div><div class="small muted">${esc(cm.name || "")} · ${timeAgo(cm.at)}</div><a href="#post-${esc(p.id)}">Open post</a></div>`).addTo(layer); pts.push([cm.lat, cm.lng]); }
+      }
+    }
+    if (S.mapOn.tags) for (const t of S.tags.filter((t) => t.ownerId === S.me && hasXY(t.lastPing))) {
+      const pet = petById(t.petId);
+      L.marker([t.lastPing.lat, t.lastPing.lng], { icon: dot("tags", (pet && pet.name || "T").slice(0, 1).toUpperCase()), title: (pet ? pet.name : "Tag") + " (live)" }).bindPopup(`<div class="mpop"><b>${esc(pet ? pet.name : t.id)}: live location</b><div class="small muted">${timeAgo(t.lastPing.at)}</div><a href="#tags">Open live tags</a></div>`).addTo(layer);
+      pts.push([t.lastPing.lat, t.lastPing.lng]);
+    }
+    if (!fitted && pts.length) { map.fitBounds(pts, { padding: [36, 36], maxZoom: 15 }); fitted = true; }
+    $("#mapNote").textContent = missing ? `${missing} post${missing > 1 ? "s" : ""} without a pin yet: we place typed addresses automatically within a few minutes.` : pts.length ? "" : "Nothing to show with these filters yet.";
+  }
+  drawMarkers();
+  S.mapRefresh = drawMarkers;
+  setTimeout(() => map.invalidateSize(), 80);
+};
+
 /* ------------------------------------------------------------------ password reset + e-mail check */
 function openForgot(prefill) {
   openModal("Reset your password", `<form id="fgf" class="stack">
@@ -1401,7 +1535,11 @@ function reportForm(p) {
 /* ------------------------------------------------------------------ admin review */
 routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
-  $("#view").innerHTML = `<div class="stack-lg"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
+  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
+  $("#admBackup").onclick = async () => {
+    try { const data = await S.P.admin.backup(); await S.P.download("trackmypet-backup-" + new Date().toISOString().slice(0, 10) + ".json", new Blob([JSON.stringify(data)], { type: "application/json" })); }
+    catch (e) { toast(e.message || "Couldn't make the backup"); }
+  };
   const [reps, fb] = await Promise.all([S.P.admin.reports().catch(() => []), S.P.admin.feedback().catch(() => [])]);
   $("#admR").innerHTML = reps.length ? reps.map((r) => `<div class="card pad stack-sm">
       <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${r.post ? esc((r.post.type || "") + ": " + (r.post.petName || r.post.species || "post")) : "Post already deleted"}</b>${r.post && r.post.hidden ? `<span class="tag lost">hidden</span>` : `<span class="tag home">visible</span>`}</div>

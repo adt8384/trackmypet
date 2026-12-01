@@ -17,6 +17,8 @@
  *   PORT, PUBLIC_URL
  *   DATABASE_URL        Postgres connection string (Neon, Render Postgres, Supabase…). Without it data goes to DATA_FILE (JSON).
  *   DATA_FILE           JSON database file when DATABASE_URL is not set (default data/db.json)
+ *   BACKUPS=0           no daily JSON snapshots (default: on, kept in BACKUP_DIR, last 7)
+ *   GEOCODE=0           no address look-ups for the map
  *   SEED_DEMO=0         no sample neighbourhood (removes it if it was loaded earlier)
  *   ADMIN_EMAILS        comma-separated e-mails that can review reported posts (#admin)
  *   DEMO_PASSWORD       password of the sample account maya.demo@example.com (default trackmypet-demo)
@@ -185,16 +187,50 @@ function removeDemo() {
   return n;
 }
 
+// First start on an empty Postgres database: copy in everything from the JSON file this server used before.
+function importFileIntoEmptyDb(data) {
+  if (store.kind !== "postgres" || ALL.some((c) => data[c] && Object.keys(data[c]).length)) return false;
+  let old;
+  try { old = JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); } catch (e) { return false; }
+  const n = ALL.reduce((t, c) => t + Object.keys(old[c] || {}).length, 0);
+  if (!n) return false;
+  for (const c of ALL) data[c] = old[c] || {};
+  log(`copied ${n} records from ${DATA_FILE} into Postgres (the file is kept as a backup)`);
+  return true;
+}
+
+// Daily JSON snapshot on the server's disk, last 7 kept. Restore = set DATA_FILE to one (no DATABASE_URL) or ask for an import.
+const BACKUP_DIR = env.BACKUP_DIR || path.join(path.dirname(DATA_FILE), "backups");
+function backupSnapshot() { const out = {}; for (const c of ALL) if (c !== "sessions" && c !== "tokens") out[c] = db[c]; return out; }
+function writeBackup() {
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const f = path.join(BACKUP_DIR, "trackmypet-" + new Date().toISOString().slice(0, 10) + ".json");
+    fs.writeFileSync(f, JSON.stringify(backupSnapshot()));
+    const old = fs.readdirSync(BACKUP_DIR).filter((x) => /^trackmypet-\d{4}-\d{2}-\d{2}\.json$/.test(x)).sort().slice(0, -7);
+    old.forEach((x) => fs.unlinkSync(path.join(BACKUP_DIR, x)));
+    log("backup written", f);
+  } catch (e) { log("backup failed", e.message); }
+}
+
 async function init() {
   const data = await store.load();
+  const imported = importFileIntoEmptyDb(data);
   for (const c of ALL) db[c] = Object.assign({}, data[c] || {});
+  if (imported) await store.flush();
   // Load the sample neighbourhood once (also into a database that already has real users), unless SEED_DEMO=0.
   if (env.SEED_DEMO !== "0" && !db.accounts[DEMO_EMAIL] && !db.profiles["demo-maya"]) { seedDemo(); await store.flush(); }
   if (env.SEED_DEMO === "0" && removeDemo()) await store.flush();
   if (store.kind === "file" && (env.RENDER || env.RAILWAY_ENVIRONMENT)) log("WARNING: no DATABASE_URL — data is kept in a file and is lost when this server restarts. Set DATABASE_URL (see docs/DEPLOY.md).");
   log(`storage: ${store.kind}`, store.kind === "file" ? DATA_FILE : "", "·", Object.keys(db.profiles).length, "profiles,", Object.keys(db.pets).length, "pets");
 }
-const ready = init();
+const ready = init().then(() => {
+  if (env.BACKUPS !== "0" && !env.NODE_TEST_CONTEXT) {
+    setTimeout(writeBackup, 5 * 60e3).unref();
+    setInterval(writeBackup, 24 * 3600e3).unref();
+  }
+  if (env.GEOCODE !== "0" && !env.NODE_TEST_CONTEXT) { setTimeout(geocodeMissing, 20e3).unref(); setInterval(geocodeMissing, 15 * 60e3).unref(); }
+});
 
 /* ----------------------------------------------------------------- one-time links (password reset, e-mail check) */
 function makeToken(kind, email, ttlMs) {
@@ -218,6 +254,50 @@ const mailReady = () => !!(env.RESEND_API_KEY || env.SENDGRID_API_KEY);
 function sendVerify(email) {
   const raw = makeToken("verify", email, 7 * 864e5);
   return sendEmail(email, "Confirm your TrackMyPet e-mail", `Hi! Tap to confirm this is your e-mail address, so lost-pet alerts reach you:\n\n${publicUrl()}/#verify-${raw}\n\nIf you didn't sign up for TrackMyPet, ignore this e-mail.`);
+}
+
+/* ----------------------------------------------------------------- map: address → coordinates (OpenStreetMap Nominatim) */
+// Nominatim's free service allows about 1 request a second and asks for a real User-Agent; results are cached.
+const geoCache = new Map();
+let geoChain = Promise.resolve(), geoLast = 0;
+function geocode(q) {
+  q = String(q || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!q || env.GEOCODE === "0") return Promise.resolve(null);
+  const key = q.toLowerCase();
+  if (geoCache.has(key)) return Promise.resolve(geoCache.get(key));
+  const run = geoChain.then(async () => {
+    if (geoCache.has(key)) return geoCache.get(key);
+    const wait = geoLast + 1100 - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    geoLast = Date.now();
+    try {
+      const u = (env.GEOCODE_URL || "https://nominatim.openstreetmap.org/search") + "?format=jsonv2&limit=1&q=" + encodeURIComponent(q);
+      const r = await fetch(u, { headers: { "User-Agent": `TrackMyPet/1.0 (${env.SUPPORT_EMAIL || "lost-pet alerts"})`, "Accept-Language": "en" }, signal: AbortSignal.timeout(8000) });
+      const j = r.ok ? await r.json() : [];
+      const hit = j && j[0] ? { lat: +(+j[0].lat).toFixed(5), lng: +(+j[0].lon).toFixed(5) } : null;
+      if (geoCache.size > 2000) geoCache.clear();
+      geoCache.set(key, hit);
+      return hit;
+    } catch (e) { log("geocode failed", e.message); return null; }
+  });
+  geoChain = run.catch(() => null);
+  return run;
+}
+const placeQuery = (where, p) => [where, p.neighborhood, p.zip].filter(Boolean).join(", ");
+async function geocodeMissing() {
+  let changed = 0;
+  for (const p of Object.values(db.posts)) {
+    if (p.where && typeof p.lat !== "number" && !p.geoTried) {
+      const g = await geocode(placeQuery(p.where, p)); p.geoTried = true; changed++;
+      if (g) Object.assign(p, g);
+    }
+    for (const c of p.comments || []) {
+      if (c.kind === "sighting" && c.where && typeof c.lat !== "number" && !c.geoTried) {
+        const g = await geocode(placeQuery(c.where, p)); c.geoTried = true; changed++;
+        if (g) Object.assign(c, g);
+      }
+    }
+  }
+  if (changed) save();
 }
 
 /* ----------------------------------------------------------------- messaging */
@@ -554,6 +634,16 @@ async function api(req, res, parts, url) {
     save(); log("account deleted", uid);
     return send(res, 204, "");
   }
+  if (coll === "geocode" && req.method === "GET") {
+    if (!uid) return send(res, 401, { error: "Please log in." });
+    if (limited("geo:" + uid, 30, 10 * 60e3)) return send(res, 429, { error: "Too many look-ups — drop the pin by hand." });
+    const g = await geocode(url.searchParams.get("q"));
+    return g ? send(res, 200, g) : send(res, 404, { error: "Couldn't find that place — drop the pin by hand." });
+  }
+  if (coll === "admin" && id === "backup" && req.method === "GET") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    return send(res, 200, JSON.stringify(backupSnapshot()), { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="trackmypet-backup-${new Date().toISOString().slice(0, 10)}.json"` });
+  }
   if (coll === "reports") {
     if (!uid) return send(res, 401, { error: "Please log in." });
     if (req.method === "POST" && !id) {
@@ -633,9 +723,10 @@ async function api(req, res, parts, url) {
       if (coll === "notifications") { const nid = addNotification(Object.assign(doc, { from: uid })); return send(res, 201, { id: nid }); }
       const nid = newId();
       if (coll === "posts") doc.authorId = uid;
+      if (coll === "posts" && !(Math.abs(doc.lat) <= 90 && Math.abs(doc.lng) <= 180 && typeof doc.lat === "number" && typeof doc.lng === "number")) { delete doc.lat; delete doc.lng; }
       if (coll === "pets" || coll === "tags") doc.ownerId = uid;
       db[coll][nid] = doc; save();
-      if (coll === "posts") fanOutArea(Object.assign({ id: nid }, doc));
+      if (coll === "posts") { fanOutArea(Object.assign({ id: nid }, doc)); if (doc.where && typeof doc.lat !== "number") geocodeMissing().catch(() => {}); }
       return send(res, 201, { id: nid });
     }
     return send(res, 405, "method");
@@ -729,4 +820,4 @@ if (require.main === module) {
   const stop = () => flushNow().catch(() => {}).finally(() => process.exit(0));
   process.on("SIGTERM", stop); process.on("SIGINT", stop);
 }
-module.exports = { server, ready, flushNow, get db() { return db; }, tagPing };
+module.exports = { server, ready, flushNow, get db() { return db; }, tagPing, writeBackup, geocodeMissing, BACKUP_DIR };

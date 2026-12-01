@@ -342,3 +342,27 @@ div.poster-photo{display:grid;place-items:center}
 /* wordmark: one colour, rounded (matches brand/logo-horizontal.svg) */
 .brand .wm{font-family:var(--disp);font-weight:700;font-size:23px;letter-spacing:-.01em;color:light-dark(#1f6feb,#6ea8ff)}
 .brand svg{width:42px;height:42px}
+
+/* ===== map ===== */
+.mapcta{align-self:flex-start}
+.bigmap{height:min(68vh,640px);min-height:360px;border-radius:var(--radius-lg);overflow:hidden;box-shadow:0 1px 0 var(--line),0 10px 30px -22px rgb(7 59 76/.45);background:var(--bg);z-index:0}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.mchip{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted);font-weight:700;font-size:14px;cursor:pointer}
+.mchip.on{color:var(--ink);border-color:var(--ink);background:var(--card)}
+.mchip:not(.on){opacity:.55;text-decoration:line-through}
+.mchip i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.legend-lost i{background:var(--red)}.legend-found i{background:var(--yellow);box-shadow:inset 0 0 0 1px rgb(0 0 0/.25)}.legend-sighting i{background:#1f6feb}.legend-tags i{background:var(--green)}
+.leaflet-marker-icon.mk{display:grid;place-items:center;border-radius:50%;border:3px solid #fff;box-shadow:0 3px 10px rgb(0 0 0/.35);font-weight:800;font-size:15px;color:#fff;font-family:var(--disp)}
+.mk span{line-height:1}
+.mk-lost{background:#ef2b2d}.mk-found{background:#ffd21f;color:#111}.mk-sighting{background:#1f6feb;transform:scale(.8)}.mk-tags{background:#0f9d58}
+.mpop{display:flex;flex-direction:column;gap:3px;min-width:170px;font-family:Figtree,system-ui,sans-serif}
+.mpop img{width:100%;max-height:120px;object-fit:cover;border-radius:8px;margin-bottom:4px}
+.mpop a{font-weight:700;margin-top:4px}
+.leaflet-container{font-family:Figtree,system-ui,sans-serif}
+.pinbox{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--bg)}
+.pinbox summary{cursor:pointer;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap;list-style:none;min-height:32px}
+.pinbox summary::-webkit-details-marker{display:none}
+.pinbox[open] summary{margin-bottom:8px}
+.pinbar{gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.pinmap{height:240px;border-radius:12px;overflow:hidden;z-index:0}
+@media(max-width:760px){.bigmap{height:62vh}}
