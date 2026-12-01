@@ -3,7 +3,7 @@
   python3 scripts/make_brand.py [BASE_URL] [COUNT]
 
 Writes to brand/:
-  logo-mark.svg / .png        colour mark ("Pip": puppy-pin on a collar tag)
+  logo-mark.svg / .png        colour mark (navy collar tag + yellow paw-pin, two colours)
   logo-mark-mono.svg          one colour, for engraving / stamps
   logo-horizontal.svg / .png  mark + wordmark (lettering outlined, no font needed)
   tags/front.svg              30 mm ID-tag front, one colour, engraving-ready (mm units)
@@ -40,64 +40,53 @@ def text_path(txt, font_file, size, x=0, y=0, tracking=0):
     return pen.getCommands(), cx - tracking
 
 # ------------------------------------------------------------------ the mark
-# "Pip": a puppy whose head is a location pin, sitting on a round collar tag (with its ring hole).
-PINK = "#ff8fa3"
-DISC = "M100 14a86 86 0 1 1 0 172a86 86 0 1 1 0-172z M100 23a9 9 0 1 0 0 18a9 9 0 1 0 0-18z"  # disc with ring hole
-HEAD = "M100 54c-27 0-47 20-47 46C53 130 100 170 100 170s47-40 47-70C147 74 127 54 100 54z"   # pin = head, point = chin
-EARL = "M86 57C62 46 38 60 38 92c0 17 16 22 24 9c6-10 7-26 24-44z"
-EARR = "M114 57C138 46 162 60 162 92c0 17-16 22-24 9c-6-10-7-26-24-44z"
-EYES = "M77.5 93a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0-15 0z M107.5 93a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0-15 0z"
-NOSE = "M91 105q9-4 18 0q-2 8-9 10q-7-2-9-10z"
-MOUTH = "M100 115v4M89 119q5.5 6 11 0q5.5 6 11 0"
-TILT = 'transform="rotate(-7 100 112)"'
-
-def pup(shadow=True):
-    sh = f'<path d="{HEAD}" fill="{NAVY}" opacity=".2" transform="translate(3 6)"/>' if shadow else ""
-    return (f'<g {TILT}>{sh}<path d="{HEAD}" fill="{YELLOW}"/><path d="{EARL}" fill="{CORAL}"/><path d="{EARR}" fill="{CORAL}"/>'
-            f'<circle cx="74" cy="110" r="7" fill="{CORAL}" opacity=".45"/><circle cx="126" cy="110" r="7" fill="{CORAL}" opacity=".45"/>'
-            f'<path d="{EYES}" fill="{NAVY}"/><circle cx="87.6" cy="90.4" r="2.6" fill="#fff"/><circle cx="117.6" cy="90.4" r="2.6" fill="#fff"/>'
-            f'<path d="M93.5 120.5q0 13 6.5 13q6.5 0 6.5-13z" fill="{PINK}"/><path d="M100 122v7" stroke="#e86a82" stroke-width="1.6" stroke-linecap="round"/>'
-            f'<path d="{NOSE}" fill="{NAVY}"/>'
-            f'<path d="{MOUTH}" fill="none" stroke="{NAVY}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></g>')
+# Two colours only: navy collar tag (with ring hole) + a yellow paw whose main pad is a location pin.
+# Not tied to any one animal; the hole in the pad is the pin's dot.
+DISC = "M100 12a88 88 0 1 1 0 176a88 88 0 1 1 0-176z M100 22a9 9 0 1 0 0 18a9 9 0 1 0 0-18z"
+PAD = ("M100 84c-21 0-37 15.5-37 35.5C63 146 100 178 100 178s37-32 37-58.5C137 99.5 121 84 100 84z"
+       " M100 107a12.5 12.5 0 1 0 0 25a12.5 12.5 0 1 0 0-25z")
+def _toe(cx, cy, rx, ry, a): return f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" transform="rotate({a} {cx} {cy})"/>'
+TOES = _toe(57, 92, 11, 14.5, -28) + _toe(81, 64, 12, 16, -10) + _toe(119, 64, 12, 16, 10) + _toe(143, 92, 11, 14.5, 28)
+def paw(fill): return f'<g fill="{fill}"><path d="{PAD}" fill-rule="evenodd"/>{TOES}</g>'
 
 def mark(color=True, size=None):
     w = f' width="{size}" height="{size}"' if size else ""
     if color:
-        body = f'<path d="{DISC}" fill="{DEEP}" fill-rule="evenodd"/>{pup()}'
-    else:  # one colour for engraving: tag rim, solid head + ears, face knocked out
-        body = (f'<circle cx="100" cy="100" r="82" fill="none" stroke="#000" stroke-width="8"/>'
-                f'<circle cx="100" cy="32" r="9" fill="none" stroke="#000" stroke-width="4"/>'
-                f'<g {TILT}><path d="{EARL} {EARR}" fill="#000"/>'
-                f'<path d="{HEAD}" fill="#fff" stroke="#000" stroke-width="7" stroke-linejoin="round"/>'
-                f'<path d="{EYES} {NOSE}" fill="#000"/>'
-                f'<path d="{MOUTH}" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></g>')
+        body = f'<path d="{DISC}" fill="{NAVY}" fill-rule="evenodd"/>{paw(YELLOW)}'
+    else:  # one colour for engraving: rim + ring hole + solid paw-pin
+        body = (f'<circle cx="100" cy="100" r="84" fill="none" stroke="#000" stroke-width="8"/>'
+                f'<circle cx="100" cy="31" r="9" fill="none" stroke="#000" stroke-width="4"/>{paw("#000")}')
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"{w}>{body}</svg>'
 
 def app_icon():
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="ib" x1="0" y1="0" x2="1" y2="1">'
-            f'<stop offset="0" stop-color="#19d3e3"/><stop offset="1" stop-color="#0096b4"/></linearGradient></defs>'
-            f'<rect width="200" height="200" fill="url(#ib)"/>'
-            f'<g transform="translate(100 104) scale(1.12) translate(-100 -112)">{pup()}</g></svg>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="{NAVY}"/>'
+            f'<g transform="translate(100 104) scale(1.18) translate(-100 -118)">{paw(YELLOW)}</g></svg>')
 
-# Bouncy wordmark: rounded Fredoka, letters hop a little, three brand colours.
-HOP = [(0, -2), (-3, 1.5), (1, -1), (-2, 2), (2.5, -1.5)]
-def bouncy(word, font, size, x, y, color, seed=0):
-    out, cx = [], x
-    for i, ch in enumerate(word):
-        dy, rot = HOP[(i + seed) % len(HOP)]
-        d, w = text_path(ch, font, size, 0, 0)
-        out.append(f'<path d="{d}" fill="{color}" transform="translate({cx:.1f} {y + dy:.1f}) rotate({rot} {w / 2:.1f} {-size * .35:.1f})"/>')
-        cx += w - size * .01
-    return "".join(out), cx - x
-
-def horizontal():
+def horizontal(dark=False):
     F = "fredoka-latin-700-normal.woff"
-    a, w1 = bouncy("Track", F, 96, 222, 134, NAVY)
-    b, w2 = bouncy("My", F, 96, 222 + w1 + 2, 134, CORAL, 2)
-    c, w3 = bouncy("Pet", F, 96, 222 + w1 + w2 + 4, 134, TEAL, 4)
-    W = int(222 + w1 + w2 + w3 + 16)
+    d, w = text_path("TrackMyPet", F, 100, 224, 136)
+    W = int(224 + w + 14)
     inner = mark().split(">", 1)[1].rsplit("</svg>", 1)[0]
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 200" width="{W}" height="200"><g>{inner}</g>{a}{b}{c}</svg>'
+    if dark:  # for navy/dark backgrounds: yellow tag, navy paw, white type
+        inner = f'<path d="{DISC}" fill="{YELLOW}" fill-rule="evenodd"/>{paw(NAVY)}'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 200" width="{W}" height="200">'
+            f'<g>{inner}</g><path d="{d}" fill="{"#fff" if dark else NAVY}"/></svg>')
+
+# ------------------------------------------------------------------ Live Tag (GPS tracker) face label
+# 44 x 32 mm rounded rectangle; pad-print / UV-print one colour (yellow) on the navy enclosure.
+def live_tag_face(preview=False):
+    F = "fredoka-latin-700-normal.woff"
+    d1, w1 = text_path("TrackMyPet", F, 4.4, 0, 0)
+    d2, w2 = text_path("LIVE", F, 3.0, 0, 0, tracking=0.5)
+    bg = f'<rect x="0" y="0" width="44" height="32" rx="7" fill="{NAVY}"/>' if preview else \
+         '<rect x="0.05" y="0.05" width="43.9" height="31.9" rx="7" fill="none" stroke="#ff0000" stroke-width="0.05"/>'
+    ink = YELLOW if preview else "#000"
+    waves = (f'<path d="M30.8 4.6a4.6 4.6 0 0 1 3.1 3.1M31.4 1.6a7.8 7.8 0 0 1 5.3 5.3" fill="none" stroke="{ink}" stroke-width="1" stroke-linecap="round"/>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 32" width="44mm" height="32mm">{bg}'
+            f'<g transform="translate(10.5 -2.4) scale(0.115)">{paw(ink)}</g>{waves}'
+            f'<path transform="translate({22 - w1 / 2:.3f} 23.6)" d="{d1}" fill="{ink}"/>'
+            f'<rect x="{22 - w2 / 2 - 1.4:.2f}" y="25.3" width="{w2 + 2.8:.2f}" height="4.2" rx="2.1" fill="{ink}"/>'
+            f'<path transform="translate({22 - w2 / 2:.3f} 28.6)" d="{d2}" fill="{NAVY if preview else "#fff"}"/></svg>')
 
 # ------------------------------------------------------------------ 30 mm engraving art (units = mm)
 def tag_front():
@@ -135,6 +124,10 @@ if __name__ == "__main__":
     write("logo-mark-mono.svg", mark(color=False))
     write("app-icon.svg", app_icon())
     hp = write("logo-horizontal.svg", horizontal())
+    png(write("logo-horizontal-dark.svg", horizontal(dark=True)), os.path.join(BRAND, "logo-horizontal-dark.png"), 1600)
+    os.makedirs(os.path.join(BRAND, "live-tag"), exist_ok=True)
+    write("live-tag/face-print.svg", live_tag_face())
+    png(write("live-tag/face-preview.svg", live_tag_face(preview=True)), os.path.join(BRAND, "live-tag", "face-preview.png"), 880)
     png(hp, os.path.join(BRAND, "logo-horizontal.png"), 1600)
     front = write("tags/front.svg", tag_front())
     ids_file = os.path.join(TAGS, "tag-ids.csv")

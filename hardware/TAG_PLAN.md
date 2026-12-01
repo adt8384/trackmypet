@@ -126,3 +126,10 @@ Quality gates: 100 % functional test, AQL 1.0 cosmetic sampling, 48 h burn-in on
 - **Coverage gaps (rural)** → BLE Find My/Find Hub fallback in rev B; cell-tower location when GNSS is blocked.
 - **Collar loss** → slide-clip strap rated for 25 kg pull, plus the always-on QR/NFC back face.
 - **Battery anxiety** → low-battery alert at 15 % (implemented in `server.js`), 1-hour fast charge.
+
+## Live Tag face label
+
+`brand/live-tag/face-print.svg` is the 44 × 32 mm artwork for the front of the GPS Live Tag enclosure:
+black = print in brand yellow (#FFD21F) on a navy (#073B4C) enclosure by pad-print or UV print;
+the red hairline is the outline only, do not print it. `face-preview.png` shows how it will look.
+For the Thingy:91 X prototypes, print it on navy vinyl sticker stock and apply it to the case.
