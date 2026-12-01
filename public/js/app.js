@@ -424,7 +424,7 @@ routes.feed = function () {
     ${pushBanner()}
     ${S.P.auth && !S.me ? guestHero() : ""}
     ${S.filter === "all" && !S.q ? missingBoard() : ""}
-    <a class="btn mapcta" href="#map">${ico("pin")} See lost &amp; found pets on the map</a>
+    <div class="row ctarow"><a class="btn mapcta" href="#map">${ico("pin")} See lost &amp; found pets on the map</a><button class="btn" id="inviteBtn">${ico("share")} Invite neighbours</button></div>
     <div class="card pad stack-sm composer-card">
       <div class="composer">${avatar(S.me, me ? me.displayName : "?")}<textarea id="compose" rows="1" placeholder="Share a sighting or ask your neighbours…"></textarea></div>
       <div class="row between">
@@ -446,6 +446,7 @@ routes.feed = function () {
   $("#postBtn").addEventListener("click", () => composePost("general"));
   $("#sightBtn").addEventListener("click", () => composePost("sighting"));
   if ($("#seedBtn")) $("#seedBtn").onclick = loadSample;
+  if ($("#inviteBtn")) $("#inviteBtn").onclick = inviteNeighbours;
 };
 async function loadSample() {
   const b = $("#seedBtn"); b.disabled = true; b.textContent = "Loading…";
@@ -507,12 +508,88 @@ function confirmBox(title, text, label, fn) {
   });
 }
 
-async function sharePost(p) {
-  const base = CFG.publicUrl || location.href.split("#")[0];
-  const url = (S.P.mode === "server" && CFG.publicUrl ? CFG.publicUrl.replace(/\/$/, "") + "/" : base) + "#post-" + p.id;
-  if (window.Native && Native.is && (await Native.share(p.type === "lost" ? `Lost ${p.species || "pet"}: ${p.petName || ""}` : "TrackMyPet alert", p.where || p.text || "", url))) return;
-  try { await navigator.clipboard.writeText(url); toast("Link copied — paste it in a text, group chat or social post"); }
-  catch (e) { openModal("Share this alert", `<p class="small muted">Copy this link:</p><input class="in" readonly value="${esc(url)}" onclick="this.select()">`); }
+/* ---------- Sharing: social networks, messages, and the big lost-pet sites ---------- */
+function siteBase() {
+  if (S.P.mode === "server") return (CFG.publicUrl || location.origin).replace(/\/$/, "") + "/";
+  return CFG.publicUrl ? CFG.publicUrl.replace(/\/$/, "") + "/" : location.href.split("#")[0];
+}
+// On our own server, /p/<id> gives Facebook, Nextdoor, WhatsApp etc. a preview card with the pet's photo.
+function postShareUrl(p) { return S.P.mode === "server" ? siteBase() + "p/" + encodeURIComponent(p.id) : siteBase() + "#post-" + p.id; }
+function postShareText(p) {
+  const sp = p.species || "pet", where = p.where || p.neighborhood || "";
+  if (p.status === "reunited") return `${p.petName || "This pet"} is home! Thank you, neighbours.`;
+  if (p.type === "lost") return `LOST ${sp.toUpperCase()}: ${p.petName || ""}${where ? ` — last seen ${where}` : ""}${p.when ? ` (${p.when})` : ""}.${p.reward ? ` Reward: ${p.reward}.` : ""} Please share and keep an eye out!`;
+  if (p.type === "found") return `FOUND ${sp.toUpperCase()}${where ? ` near ${where}` : ""}. Is this your pet, or do you know the owner? Please share.`;
+  if (p.type === "sighting") return `Pet sighting${where ? ` near ${where}` : ""}: ${p.text || ""}`.trim();
+  return p.text || "Lost & found pets in our neighbourhood";
+}
+const SHARE_NETS = [
+  ["facebook", "Facebook", "f", "#1877f2"],
+  ["nextdoor", "Nextdoor", "n", "#1b8a35"],
+  ["whatsapp", "WhatsApp", "W", "#25d366"],
+  ["x", "X", "X", "#111"],
+  ["sms", "Text", "", ""],
+  ["mail", "E-mail", "", ""],
+];
+function shareHref(net, title, text, url) {
+  const enc = encodeURIComponent, both = text + " " + url;
+  return {
+    facebook: `https://www.facebook.com/sharer/sharer.php?u=${enc(url)}`,
+    nextdoor: `https://nextdoor.com/sharekit/?source=trackmypet&body=${enc(both)}`,
+    whatsapp: `https://wa.me/?text=${enc(both)}`,
+    x: `https://twitter.com/intent/tweet?text=${enc(text)}&url=${enc(url)}`,
+    sms: smsHref("", both),
+    mail: mailHref("", title, text + "\n\n" + url),
+  }[net];
+}
+// opts: { title, text, url, crossPost (lost/found alerts), onFlyer }
+function shareSheet(opts) {
+  const { title, text, url } = opts;
+  const canNative = (window.Native && Native.is) || !!navigator.share;
+  openModal(opts.heading || "Share", `<div class="stack">
+    <p class="small muted" style="margin:0">${esc(text)}</p>
+    ${canNative ? `<button class="btn primary" id="shNative">${ico("share")} Share with an app on this phone</button>` : ""}
+    <div class="sharegrid">${SHARE_NETS.map(([id, name, letter, color]) => `<a class="sharebtn" data-net="${id}" href="${esc(shareHref(id, title, text, url))}" target="_blank" rel="noopener"><span class="sharebadge" style="${color ? `background:${color}` : ""}">${letter ? esc(letter) : ico(id === "sms" ? "chat" : "mail")}</span>${esc(name)}</a>`).join("")}</div>
+    <div class="row"><input class="in" id="shUrl" readonly value="${esc(url)}" aria-label="Link to share"><button class="btn" id="shCopy">Copy link</button></div>
+    ${opts.onFlyer ? `<p class="small muted" style="margin:0"><b>Instagram &amp; noticeboards:</b> Instagram doesn't accept links, so <a href="#" id="shFlyer">download the flyer</a> and post it as a photo or story.</p>` : ""}
+    ${opts.crossPost ? `<div class="card pad stack-sm crosspost"><b>Reach even more people (free)</b>
+      <p class="small muted" style="margin:0">Your alert text is copied when you tap one, so you can paste it straight in.</p>
+      <a class="btn sm" data-cross href="https://lost.petcolove.org/" target="_blank" rel="noopener">Also search &amp; list on Petco Love Lost</a>
+      <a class="btn sm" data-cross href="https://www.pawboost.com/report" target="_blank" rel="noopener">Also post a PawBoost alert</a></div>` : ""}
+  </div>`, (root) => {
+    const copy = async (s, msg) => { try { await navigator.clipboard.writeText(s); if (msg) toast(msg); return true; } catch (e) { return false; } };
+    $("#shCopy", root).onclick = async () => { if (!(await copy(url, "Link copied"))) { $("#shUrl", root).select(); toast("Select the link and copy it"); } };
+    if ($("#shNative", root)) $("#shNative", root).onclick = async () => {
+      if (window.Native && Native.is && (await Native.share(title, text, url))) return;
+      try { await navigator.share({ title, text, url }); } catch (e) { /* cancelled */ }
+    };
+    if ($("#shFlyer", root)) $("#shFlyer", root).onclick = (e) => { e.preventDefault(); closeModal(); opts.onFlyer(); };
+    $$("[data-cross]", root).forEach((a) => a.addEventListener("click", () => copy(text + " " + url, "Alert text copied — paste it on the next page")));
+    $$("[data-net]", root).forEach((a) => a.addEventListener("click", () => track("share", a.dataset.net)));
+  });
+}
+function track(kind, what) { try { console.info("[share]", kind, what); } catch (e) {} }
+
+function sharePost(p) {
+  const pet = petById(p.petId);
+  const open = (p.type === "lost" || p.type === "found") && p.status !== "reunited";
+  shareSheet({
+    heading: p.type === "lost" ? `Share ${p.petName || "this pet"}'s alert` : "Share this post",
+    title: p.type === "lost" ? `Lost ${p.species || "pet"}: ${p.petName || ""}` : "TrackMyPet",
+    text: postShareText(p), url: postShareUrl(p), crossPost: open,
+    onFlyer: p.type === "lost" && pet ? () => flyerFor(pet, p) : null,
+  });
+}
+function sharePet(pet) {
+  const lost = pet.status === "lost" && pet.lostInfo && pet.lostInfo.postId && S.posts.find((x) => x.id === pet.lostInfo.postId);
+  if (lost) return sharePost(lost);
+  shareSheet({ heading: `Share ${pet.name}'s profile`, title: `${pet.name} on TrackMyPet`,
+    text: `Meet ${pet.name}! If you ever see ${pet.name} out alone, this page reaches my phone straight away.`, url: siteBase() + "#pet-" + pet.id });
+}
+function inviteNeighbours() {
+  shareSheet({ heading: "Invite your neighbours", title: "TrackMyPet",
+    text: "I'm using TrackMyPet so lost pets in our neighbourhood get found fast. It's free: register your pet, get a QR tag, and get alerts when a pet goes missing nearby.",
+    url: siteBase() });
 }
 
 async function appendComment(p, c) {
@@ -718,6 +795,7 @@ routes.pet = function (id) {
         ${p.status === "lost" ? `<button class="btn" id="homeBtn">Mark safe at home</button>` : `<button class="btn red" id="lostBtn">Report ${esc(p.name)} lost</button>`}
         <button class="btn" id="flyerBtn">Printable flyer (PDF)</button>
         <button class="btn" id="qrBtn">Print QR collar tags</button>
+        <button class="btn" id="sharePetBtn">${ico("share")} Share</button>
         <button class="btn" id="editBtn">Edit</button>
         <button class="btn ghost" id="delBtn">Delete</button>
       </div>
@@ -725,10 +803,11 @@ routes.pet = function (id) {
       <div class="row between"><span class="small muted">Live location: ${p.tagId ? `<a href="#tags">tag ${esc(p.tagId)}</a>` : "no tag linked"}</span>${!p.tagId ? `<a class="btn sm" href="#tags">${isPremium() ? "Link a live tag" : "Get a live GPS tag"}</a>` : ""}</div>
     </div>` : `<div class="card pad stack">
       <h2>Found or spotted ${esc(p.name)}?</h2>
-      <div class="row"><button class="btn primary" id="sawPet">Alert the owner</button>${lostPost ? `<a class="btn" href="#post-${esc(lostPost.id)}">See the lost alert</a>` : ""}</div>
+      <div class="row"><button class="btn primary" id="sawPet">Alert the owner</button><button class="btn" id="sharePetBtn">${ico("share")} Share</button>${lostPost ? `<a class="btn" href="#post-${esc(lostPost.id)}">See the lost alert</a>` : ""}</div>
       ${contactBlock(pub, `I found ${p.name} (TrackMyPet)`, c.name)}
     </div>`}
   </div>`;
+  if ($("#sharePetBtn")) $("#sharePetBtn").onclick = () => sharePet(p);
   if (mine) {
     if ($("#lostBtn")) $("#lostBtn").onclick = () => lostForm(p);
     if ($("#homeBtn")) $("#homeBtn").onclick = () => lostPost ? reunite(lostPost) : guard(() => S.P.update("pets", p.id, { status: "home", lostInfo: null }), "Marked safe");
@@ -802,6 +881,7 @@ function lostForm(pet) {
       if (d.flyer) await flyerFor(fresh, null);
       reverseMatch(fresh, postId);
       location.hash = "#post-" + postId;
+      setTimeout(() => { const lp = S.posts.find((x) => x.id === postId); if (lp) sharePost(lp); }, 600);
     });
   });
 }

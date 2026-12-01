@@ -378,3 +378,13 @@ div.poster-photo{display:grid;place-items:center}
 .scamtip{display:flex;gap:8px;align-items:flex-start}
 .scamtip .ico{flex:none;margin-top:2px}
 .banner.bad{background:var(--red-bg);color:light-dark(#9b1416,#ffb3ad);border:1px solid light-dark(#f4b7b7,#5a2222)}
+
+/* Share sheet */
+.ctarow{flex-wrap:wrap;gap:8px}
+.sharegrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.sharebtn{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 6px;border:1px solid var(--line);border-radius:14px;text-decoration:none;color:inherit;font-weight:600;font-size:.86rem}
+.sharebtn:hover{background:var(--soft,rgb(0 0 0/.04))}
+.sharebadge{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:1.1rem;background:var(--teal,#0e7c7b)}
+.sharebadge .ico{width:20px;height:20px}
+.crosspost .btn{justify-content:center}
+@media (min-width:520px){.sharegrid{grid-template-columns:repeat(6,1fr)}}
