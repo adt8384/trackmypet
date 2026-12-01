@@ -58,7 +58,7 @@ for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "RESEND_API_KEY", "SEND
 
 /* ----------------------------------------------------------------- storage */
 // Everything lives in memory (small-to-medium scale) and is written through to Postgres or a JSON file.
-const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback", "pushsubs", "config"];
+const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback", "pushsubs", "config", "tagstock"];
 const ALL = COLLECTIONS.concat(PRIVATE);
 let db = Object.fromEntries(ALL.map((c) => [c, {}]));
 
@@ -249,6 +249,10 @@ function useToken(kind, raw) {
   delete db.tokens[k]; save();
   return t.email;
 }
+// Tag IDs: TMP-XXXX-XXXX from an alphabet without look-alikes (no 0/O, 1/I/L), so they're easy to type from a tag.
+const TAG_ID = /^TMP-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+const TAG_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const newTagId = () => "TMP-" + Array.from(crypto.randomBytes(8), (b, i) => (i === 4 ? "-" : "") + TAG_ALPHABET[b % TAG_ALPHABET.length]).join("");
 const isAdmin = (uid) => {
   const a = accountByUid(uid), list = String(env.ADMIN_EMAILS || env.SUPPORT_EMAIL || "").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
   return !!(a && list.includes(a[0]));
@@ -542,6 +546,7 @@ function publicPet(p) {
   const c = p.contact || {};
   return Object.assign({}, p, { microchip: undefined, contact: { name: c.name, showPhone: c.showPhone, showEmail: c.showEmail, phone: c.showPhone !== false ? c.phone : "", email: c.showEmail !== false ? c.email : "" } });
 }
+const publicTag = (t) => ({ id: t.id, ownerId: t.ownerId, petId: t.petId, kind: t.kind, activatedAt: t.activatedAt });
 function publicPost(p) {
   if (!p.contact) return p;
   const c = p.contact;
@@ -648,6 +653,11 @@ async function api(req, res, parts, url) {
     try { return send(res, 200, { text: await claude(String(prompt || ""), images) }); }
     catch (e) { console.error("ai", e.message); alertAdminsAi(e.message); return send(res, 502, { error: e.message }); }
   }
+  if (coll === "tags" && sub === "status" && req.method === "GET") {
+    const tid = String(id || "").toUpperCase();
+    const ok = TAG_ID.test(tid);
+    return send(res, 200, { id: tid, valid: ok, claimed: !!db.tags[tid], fromBatch: !!db.tagstock[tid] });
+  }
   if (coll === "tags" && sub === "key" && req.method === "GET") {
     const tag = db.tags[id];
     if (!uid || !tag || tag.ownerId !== uid) return send(res, 404, "not found");
@@ -699,6 +709,32 @@ async function api(req, res, parts, url) {
   if (coll === "admin" && id === "waitlist" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
     return send(res, 200, Object.entries(db.profiles).filter(([, p]) => p.premiumWaitlist).map(([u, p]) => ({ name: p.displayName || "", email: (accountByUid(u) || [""])[0] || p.email || "", neighborhood: p.neighborhood || "", at: p.premiumWaitlist })).sort((a, b) => b.at - a.at));
+  }
+  if (coll === "admin" && id === "tag-batch" && req.method === "POST") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    const b = JSON.parse(await readBody(req) || "{}");
+    const n = Math.max(1, Math.min(2000, parseInt(b.count, 10) || 0));
+    const label = String(b.label || "").trim().slice(0, 60) || "Batch " + new Date().toISOString().slice(0, 10);
+    const batch = newId(), ids = [];
+    while (ids.length < n) { const t = newTagId(); if (!db.tags[t] && !db.tagstock[t] && !ids.includes(t)) ids.push(t); }
+    ids.forEach((t) => (db.tagstock[t] = { batch, label, at: Date.now() }));
+    save(); log("tag batch", label, n);
+    const base = publicUrl();
+    const csv = "tag_id,qr_url\n" + ids.map((t) => `${t},${base}/t/${t}`).join("\n") + "\n";
+    return send(res, 201, csv, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="trackmypet-tags-${label.replace(/[^A-Za-z0-9-]+/g, "-")}.csv"` });
+  }
+  if (coll === "admin" && id === "tag-batches" && req.method === "GET") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    const by = {};
+    for (const [t, x] of Object.entries(db.tagstock)) { const g = (by[x.batch] = by[x.batch] || { batch: x.batch, label: x.label, at: x.at, count: 0, claimed: 0, ids: [] }); g.count++; g.ids.push(t); if (db.tags[t]) g.claimed++; }
+    return send(res, 200, Object.values(by).sort((a, b) => b.at - a.at));
+  }
+  if (coll === "admin" && id === "tag-batch" && req.method === "GET") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    const which = url.searchParams.get("batch"), base = publicUrl();
+    const ids = Object.entries(db.tagstock).filter(([, x]) => x.batch === which).map(([t]) => t).sort();
+    if (!ids.length) return send(res, 404, "not found");
+    return send(res, 200, "tag_id,qr_url\n" + ids.map((t) => `${t},${base}/t/${t}`).join("\n") + "\n", { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="trackmypet-tags-${which}.csv"` });
   }
   if (coll === "admin" && id === "backup" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
@@ -775,6 +811,7 @@ async function api(req, res, parts, url) {
       if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
       if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : publicPet(p)));
       if (coll === "posts") rows = rows.map((p) => (p.authorId === uid ? p : publicPost(p)));
+      if (coll === "tags") rows = rows.map((t) => (t.ownerId === uid ? t : publicTag(t)));
       if (coll === "posts") rows = rows.filter((p) => !p.hidden || p.authorId === uid || (uid && isAdmin(uid))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 300);
       return send(res, 200, rows);
     }
@@ -804,6 +841,7 @@ async function api(req, res, parts, url) {
     if (coll === "posts" && cur.hidden && cur.authorId !== uid && !(uid && isAdmin(uid))) return send(res, 404, "not found");
     if (coll === "profiles" && id !== uid) return send(res, 200, { id, displayName: cur.displayName, neighborhood: cur.neighborhood, zip: cur.zip, plan: cur.plan });
     if (coll === "pets" && cur.ownerId !== uid) return send(res, 200, Object.assign({ id }, publicPet(cur)));
+    if (coll === "tags" && cur.ownerId !== uid) return send(res, 200, Object.assign({ id }, publicTag(cur)));
     if (coll === "posts" && cur.authorId !== uid) return send(res, 200, Object.assign({ id }, publicPost(cur)));
     return send(res, 200, Object.assign({ id }, cur));
   }
@@ -822,6 +860,8 @@ async function api(req, res, parts, url) {
   }
   if (req.method === "PUT") {
     if (coll === "tags" && cur && cur.ownerId !== uid) return send(res, 403, "tag registered to another account");
+    if (coll === "tags" && !cur && !TAG_ID.test(id) && !/^[A-Za-z0-9-]{6,20}$/.test(id)) return send(res, 400, { error: "That isn't a TrackMyPet tag ID." });
+    if (coll === "tags" && !cur && db.tagstock[id]) { db.tagstock[id].claimedAt = Date.now(); db.tagstock[id].by = uid; }
     if (coll === "pets" || coll === "tags") body.ownerId = uid;
     if (coll === "posts") { body.authorId = uid; if (cur && cur.hidden) body.hidden = cur.hidden; }
     if (coll === "profiles" && cur) body.plan = cur.plan; // plan changes only via Stripe (or the demo PATCH below)

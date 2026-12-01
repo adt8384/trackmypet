@@ -120,7 +120,7 @@
         const err = new Error(msg); err.status = r.status; err.code = r.status === 401 ? "auth" : r.status === 429 ? "rate_limited" : "server";
         throw err;
       }
-      return r.status === 204 ? null : r.json();
+      return r.status === 204 ? null : (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
     }
     function setToken(t) { token = t || ""; try { t ? localStorage.setItem("tmp_token", t) : localStorage.removeItem("tmp_token"); } catch (e) { /* ignore */ } }
     async function poll(coll) {
@@ -162,6 +162,7 @@
       },
       pushSubscribe: (subscription) => req("POST", "/api/push", { subscription }),
       pushUnsubscribe: (subscription) => req("DELETE", "/api/push", { subscription }),
+      tagStatus: (id) => req("GET", "/api/tags/" + encodeURIComponent(id) + "/status"),
       geocode: (q) => req("GET", "/api/geocode?q=" + encodeURIComponent(q)),
       report: (postId, reason, note) => req("POST", "/api/reports", { postId, reason, note }),
       feedback: (data) => req("POST", "/api/feedback", data),
@@ -171,6 +172,9 @@
         feedback: () => req("GET", "/api/feedback"),
         backup: () => req("GET", "/api/admin/backup"),
         waitlist: () => req("GET", "/api/admin/waitlist"),
+        tagBatch: (count, label) => req("POST", "/api/admin/tag-batch", { count, label }),
+        tagBatches: () => req("GET", "/api/admin/tag-batches"),
+        tagBatchCsv: (batch) => req("GET", "/api/admin/tag-batch?batch=" + encodeURIComponent(batch)),
       },
       guestNotify: async (data) => { await req("POST", "/api/notifications", data); },
       tagKey: (id) => req("GET", "/api/tags/" + encodeURIComponent(id) + "/key"),

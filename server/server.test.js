@@ -321,3 +321,29 @@ test("photo-matching failures e-mail the admins", async () => {
     assert.match(lastMail("mod@example.com").text, /credit balance is too low/);
   } finally { globalThis.fetch = realFetch; delete process.env.ANTHROPIC_API_KEY; }
 });
+
+test("pre-printed tag batches: make IDs, first scan links, location stays private", async () => {
+  const mod = await user("mod"), u = await user("uma"), v = await user("vic");
+  assert.equal((await call("POST", "/api/admin/tag-batch", { count: 3, label: "Market" }, u.token)).status, 403);
+  const made = await call("POST", "/api/admin/tag-batch", { count: 3, label: "Market" }, mod.token);
+  assert.equal(made.status, 201);
+  const rows = made.text.trim().split("\n").slice(1).map((l) => l.split(","));
+  assert.equal(rows.length, 3);
+  const [tid, qr] = rows[0];
+  assert.match(tid, /^TMP-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+  assert.match(qr, new RegExp("/t/" + tid + "$"));
+  assert.deepEqual((await call("GET", "/api/tags/" + tid + "/status")).body, { id: tid, valid: true, claimed: false, fromBatch: true });
+  const pet = (await call("POST", "/api/pets", { name: "Taco", species: "dog" }, u.token)).body.id;
+  assert.equal((await call("PUT", "/api/tags/" + tid, { petId: pet, kind: "id", lastPing: { lat: 37.5, lng: -122.26, at: 1 }, history: [{ lat: 37.5, lng: -122.26 }] }, u.token)).status, 200);
+  assert.equal((await call("PUT", "/api/tags/" + tid, { petId: "x" }, v.token)).status, 403, "can't take someone else's tag");
+  assert.equal((await call("GET", "/api/tags/" + tid + "/status")).body.claimed, true);
+  const pub = (await call("GET", "/api/tags", null, v.token)).body.find((t) => t.id === tid);
+  assert.equal(pub.lastPing, undefined, "strangers never see a tag's location");
+  assert.equal(pub.history, undefined);
+  assert.equal(pub.petId, pet);
+  assert.ok((await call("GET", "/api/tags", null, u.token)).body.find((t) => t.id === tid).lastPing, "owner does");
+  const batches = (await call("GET", "/api/admin/tag-batches", null, mod.token)).body;
+  assert.equal(batches[0].claimed, 1);
+  const r = await call("GET", "/t/" + tid);
+  assert.equal(r.status, 302);
+});

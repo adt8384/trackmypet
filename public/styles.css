@@ -378,3 +378,12 @@ div.poster-photo{display:grid;place-items:center}
 .scamtip{display:flex;gap:8px;align-items:flex-start}
 .scamtip .ico{flex:none;margin-top:2px}
 .banner.bad{background:var(--red-bg);color:light-dark(#9b1416,#ffb3ad);border:1px solid light-dark(#f4b7b7,#5a2222)}
+/* first scan of a new tag */
+.claim-mark svg{width:96px;height:96px;margin:4px auto 10px;display:block}
+.petpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.pickpet{display:flex;align-items:center;gap:10px;padding:10px;border:2px solid var(--line);border-radius:14px;cursor:pointer;background:var(--card)}
+.pickpet:has(input:checked){border-color:#1f6feb;box-shadow:0 0 0 3px rgb(31 111 235/.15)}
+.pickpet input{position:absolute;opacity:0;pointer-events:none}
+.pickpet img,.pickpet .ph{width:48px;height:48px;border-radius:10px;object-fit:cover;flex:none}
+.pickpet span{display:flex;flex-direction:column;line-height:1.25;min-width:0}.pickpet small{color:var(--muted);font-size:12px}
+.pickpet:focus-within{outline:3px solid #1f6feb;outline-offset:2px}

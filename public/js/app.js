@@ -968,6 +968,7 @@ function finderView(pet, scanned) {
     </div>
     <p class="small muted" style="text-align:center">No app or account needed. TrackMyPet tags help lost pets get home.</p>
   </div>`;
+  if (pet.ownerId === S.me && S.me) $("#view").insertAdjacentHTML("afterbegin", `<div class="banner ok small" style="max-width:620px;margin:0 auto 12px">This is <b>${esc(pet.name)}</b>'s tag, and it works. Below is exactly what a finder sees when they scan it. You also just got a "tag scanned" alert: that is what you will get when someone finds them.</div>`);
   $("#s1loc").onclick = async () => {
     const p = window.Native ? await Native.locate() : null;
     if (!p) { toast("Location isn't available here. Type the street or a landmark instead."); return; }
@@ -992,7 +993,10 @@ routes.qr = function (petId) {
 routes.scan = function (tagId) {
   const tag = S.tags.find((t) => t.id === tagId);
   const pet = tag ? petById(tag.petId) : null;
-  if (!pet) { $("#view").innerHTML = `<div class="card pad">${S.loaded.tags && S.loaded.pets ? "This tag isn't linked to a pet yet." : "Looking up this tag…"}</div>`; return; }
+  if (!pet) {
+    if (!(S.loaded.tags && S.loaded.pets)) { $("#view").innerHTML = `<div class="card pad">Looking up this tag…</div>`; return; }
+    return claimView(tagId, tag);
+  }
   const key = "scan_" + tagId;
   let first = true; try { first = !sessionStorage.getItem(key); sessionStorage.setItem(key, "1"); } catch (e) { /* ignore */ }
   if (first && S.canWrite && pet.ownerId !== S.me && S.P.mode !== "server") {
@@ -1587,6 +1591,78 @@ document.addEventListener("click", async (e) => {
   else if (e.target.closest("[data-push-later]")) { try { localStorage.setItem("tmp_push_nudge", "no"); } catch (x) { /* ignore */ } const b = e.target.closest(".pushnudge"); if (b) b.remove(); }
 });
 
+
+/* ------------------------------------------------------------------ first scan of a new tag: link it to a pet */
+const TAG_RE = /^TMP-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+function claimView(tagId, tag) {
+  const id = String(tagId || "").toUpperCase();
+  try { localStorage.removeItem("tmp_claim"); } catch (e) { /* ignore */ }
+  if (tag && tag.ownerId && tag.ownerId !== S.me) { $("#view").innerHTML = `<div class="card pad stack-sm"><h1>This tag is registered</h1><p class="muted" style="margin:0">Its owner hasn't linked a pet to it yet. If you found a pet wearing it, <a href="#found">post a found pet</a> so neighbours and the owner can see it.</p></div>`; return; }
+  if (!TAG_RE.test(id) && !(tag && tag.ownerId === S.me)) { $("#view").innerHTML = `<div class="card pad stack-sm"><h1>Tag not recognised</h1><p class="muted" style="margin:0">This doesn't look like a TrackMyPet tag ID. Check the code on the back of the tag (TMP-XXXX-XXXX).</p></div>`; return; }
+  const pets = myPets();
+  $("#view").innerHTML = `<div class="finder">
+    <div class="finder-top">
+      <div class="claim-mark" aria-hidden="true">${$(".brand svg") ? $(".brand svg").outerHTML : ""}</div>
+      <h1 class="disp">New TrackMyPet tag</h1>
+      <p>Tag <b class="nowrap">${esc(id)}</b> isn't linked to a pet yet. Link it now and anyone who scans it can reach you in one tap.</p>
+    </div>
+    <div class="card pad stack">
+      ${!S.email && S.P.auth ? `
+        <h2 style="margin:0">Is this your pet's tag?</h2>
+        <p class="small muted" style="margin:0">Create a free account (1 minute), add your pet, and the tag is linked automatically.</p>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary lg" id="clSignup">Link it to my pet</button><button class="btn" id="clLogin">I already have an account</button></div>`
+      : pets.length ? `
+        <h2 style="margin:0">Which pet wears it?</h2>
+        <form id="clf" class="stack-sm">
+          <div class="petpick">${pets.map((p, i) => `<label class="pickpet"><input type="radio" name="pet" value="${esc(p.id)}" ${i === 0 ? "checked" : ""}>${photoOrPh((p.photos || [])[0], "", p.name)}<span><b>${esc(p.name)}</b>${p.tagId ? `<small>already has ${esc(p.tagId)} (will be replaced)</small>` : ""}</span></label>`).join("")}</div>
+          <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary lg">Link tag</button><button type="button" class="btn" id="clNew">It's a different pet</button></div>
+        </form>`
+      : `
+        <h2 style="margin:0">Add your pet first</h2>
+        <p class="small muted" style="margin:0">A clear photo and your contact details are what a finder sees when they scan the tag.</p>
+        <button class="btn primary lg" id="clNew">Add my pet</button>`}
+    </div>
+    <div class="card pad stack-sm">
+      <h3 style="margin:0">Found a pet wearing this tag?</h3>
+      <p class="small muted" style="margin:0">The owner hasn't registered it yet, so we can't reach them from the tag. Post a found pet: we'll alert neighbours and check it against every registered pet's photos.</p>
+      <a class="btn sm" href="#found" style="align-self:flex-start">I found a pet</a>
+    </div>
+  </div>`;
+  const remember = () => { try { localStorage.setItem("tmp_claim", id); } catch (e) { /* ignore */ } };
+  if ($("#clSignup")) $("#clSignup").onclick = () => { remember(); openAuth("signup", "After you sign up, add your pet and we'll link tag " + id + "."); };
+  if ($("#clLogin")) $("#clLogin").onclick = () => { remember(); openAuth("login", "Log in to link tag " + id + "."); };
+  if ($("#clNew")) $("#clNew").onclick = () => { remember(); petForm(); };
+  if ($("#clf")) $("#clf").addEventListener("submit", async (e) => { e.preventDefault(); await linkTag(id, formData(e.target).pet); });
+}
+async function linkTag(id, petId) {
+  const pet = petById(petId); if (!pet) return;
+  const old = pet.tagId && pet.tagId !== id ? pet.tagId : null;
+  const ok = await guard(async () => {
+    await S.P.set("tags", id, { ownerId: S.me, petId, kind: "id", activatedAt: now(), lostMode: false, safeZone: { lat: DEFAULT_HOME.lat, lng: DEFAULT_HOME.lng, radius: 150 }, history: [], scans: [], lastPing: null });
+    await S.P.update("pets", petId, { tagId: id });
+  }, `Tag linked to ${pet.name}`);
+  if (!ok) return;
+  try { localStorage.removeItem("tmp_claim"); } catch (e) { /* ignore */ }
+  if (old) toast(`${pet.name}'s old tag ${old} still works too`);
+  location.hash = "#tagready-" + id;
+};
+routes.tagready = function (id) {
+  const tag = S.tags.find((t) => t.id === id && t.ownerId === S.me), pet = tag && petById(tag.petId);
+  if (!pet) { location.hash = "#pets"; return; }
+  $("#view").innerHTML = `<div class="finder"><div class="finder-top"><div class="finder-photo">${photoOrPh((pet.photos || [])[0], "", pet.name)}</div>
+    <h1 class="disp">${esc(pet.name)}'s tag is ready</h1>
+    <p>Tag <b>${esc(id)}</b> is linked. If anyone scans it, you get an alert and they see ${esc(pet.name)}'s photo and how to reach you.</p>
+    <div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><a class="btn primary" href="#scan-${esc(id)}">See what finders see</a><a class="btn" href="#pet-${esc(pet.id)}">${esc(pet.name)}'s profile</a></div></div></div>`;
+};
+// a tag scanned before signing up / adding a pet: finish linking it as soon as there's a pet to link
+function resumeClaim() {
+  let id = ""; try { id = localStorage.getItem("tmp_claim") || ""; } catch (e) { /* ignore */ }
+  if (!id || !S.email || currentRoute() === "scan") return;
+  if (!S.loaded.pets || !S.loaded.tags) return;
+  if (S.tags.some((t) => t.id === id)) { try { localStorage.removeItem("tmp_claim"); } catch (e) { /* ignore */ } return; }
+  if (myPets().length) location.hash = "#scan-" + id;
+}
+
 /* ------------------------------------------------------------------ password reset + e-mail check */
 function openForgot(prefill) {
   openModal("Reset your password", `<form id="fgf" class="stack">
@@ -1693,7 +1769,10 @@ function reportForm(p) {
 /* ------------------------------------------------------------------ admin review */
 routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
-  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>Premium waitlist</h2><div id="admW" class="card pad"></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
+  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Review</h1><p class="muted" style="margin:0">Reported posts and tester feedback. A post is hidden automatically after 3 reports.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div><h2>QR tag batches</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make new tag IDs for pre-printed QR tags. Send the spreadsheet to the printer: each row is one tag's ID (print it small under the QR) and the web address to put in its QR code. Whoever scans a new tag first is asked to link it to their pet.</p>
+    <form id="tbf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="min-width:110px"><label class="lbl" for="tb1">How many</label><input class="in" id="tb1" name="count" type="number" min="1" max="2000" value="100" required></div><div class="field" style="flex:1;min-width:180px"><label class="lbl" for="tb2">Label (for you)</label><input class="in" id="tb2" name="label" placeholder="e.g. Farmers market, Dec"></div><button class="btn primary">Make batch + download</button></form>
+    <div id="tbList" class="stack-sm"></div></div>
+    <h2>Premium waitlist</h2><div id="admW" class="card pad"></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
   $("#admBackup").onclick = async () => {
     try { const data = await S.P.admin.backup(); await S.P.download("trackmypet-backup-" + new Date().toISOString().slice(0, 10) + ".json", new Blob([JSON.stringify(data)], { type: "application/json" })); }
     catch (e) { toast(e.message || "Couldn't make the backup"); }
@@ -1705,6 +1784,19 @@ routes.admin = async function () {
       ${r.reports.map((x) => `<div class="small"><b>${esc(x.reason)}</b> ${esc(x.note || "")} <span class="muted">${timeAgo(x.at)}</span></div>`).join("") || `<div class="small muted">Hidden by the team.</div>`}
       ${r.post ? `<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="#post-${esc(r.postId)}">Open</a>${r.post.hidden ? `<button class="btn sm" data-adm="restore" data-id="${esc(r.postId)}">Restore</button>` : `<button class="btn sm" data-adm="hide" data-id="${esc(r.postId)}">Hide</button>`}<button class="btn sm red" data-adm="delete" data-id="${esc(r.postId)}">Delete</button></div>` : ""}
     </div>`).join("") : `<div class="card pad muted">Nothing reported. 🎉</div>`.replace(" 🎉", "");
+  const saveCsv = (name, csv) => S.P.download(name, new Blob([csv], { type: "text/csv" }));
+  const drawBatches = async () => {
+    const bs = await S.P.admin.tagBatches().catch(() => []);
+    $("#tbList").innerHTML = bs.length ? bs.map((b) => `<div class="row between" style="gap:8px;flex-wrap:wrap"><span><b>${esc(b.label)}</b> <span class="small muted">· ${b.count} tags · ${b.claimed} linked · ${timeAgo(b.at)}</span></span><button class="btn sm" data-csv="${esc(b.batch)}" data-label="${esc(b.label)}">Download spreadsheet</button></div>`).join("") : `<span class="small muted">No batches yet.</span>`;
+    $$("[data-csv]").forEach((x) => (x.onclick = async () => { try { await saveCsv(`trackmypet-tags-${x.dataset.label.replace(/[^A-Za-z0-9-]+/g, "-")}.csv`, await S.P.admin.tagBatchCsv(x.dataset.csv)); } catch (e) { toast(e.message || "Couldn't download"); } }));
+  };
+  $("#tbf").addEventListener("submit", async (e) => {
+    e.preventDefault(); const d = formData(e.target), btn = e.target.querySelector("button"); btn.disabled = true;
+    try { const csv = await S.P.admin.tagBatch(+d.count, d.label); await saveCsv(`trackmypet-tags-${(d.label || "batch").replace(/[^A-Za-z0-9-]+/g, "-")}.csv`, csv); toast(`Made ${d.count} tag IDs`); drawBatches(); }
+    catch (ex) { toast(ex.message || "Couldn't make the batch"); }
+    btn.disabled = false;
+  });
+  drawBatches();
   const wl = await S.P.admin.waitlist().catch(() => []);
   $("#admW").innerHTML = wl.length ? `<p style="margin:0 0 8px"><b>${wl.length}</b> ${wl.length === 1 ? "person wants" : "people want"} Premium.</p><div class="small" style="white-space:pre-line">${wl.map((w) => esc([w.name, w.email, w.neighborhood].filter(Boolean).join(" · "))).join("\n")}</div>` : `<span class="muted">Nobody yet. People join from the "Premium: coming soon" tile.</span>`;
   $("#admF").innerHTML = fb.length ? fb.map((f) => `<div class="card pad stack-sm"><div class="small muted">${esc(f.kind)} · ${esc(f.email || "anonymous")} · ${timeAgo(f.at)} · ${esc(f.page)}</div><div style="white-space:pre-wrap">${esc(f.text)}</div></div>`).join("") : `<div class="card pad muted">No feedback yet.</div>`;
@@ -1789,7 +1881,7 @@ async function boot() {
   if (S.P.mode === "server" && !(window.Native && Native.is) && "serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js").catch(() => {}); }
   const timer = setTimeout(() => { if (!S.loaded.posts) $("#view").insertAdjacentHTML("afterbegin", `<div class="banner warn small">Can't reach the data yet — showing what we have.</div>`); }, 10000);
   let pending;
-  const schedule = () => { clearTimeout(pending); pending = setTimeout(() => { rerender(); onboarding(); }, 60); };
+  const schedule = () => { clearTimeout(pending); pending = setTimeout(() => { rerender(); onboarding(); resumeClaim(); }, 60); };
   for (const coll of Platform.COLLECTIONS) {
     S.P.subscribe(coll, (rows) => {
       if (coll === "profiles") { S.profiles = {}; rows.forEach((r) => (S.profiles[r.id] = r)); }

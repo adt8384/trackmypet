@@ -133,3 +133,14 @@ Quality gates: 100 % functional test, AQL 1.0 cosmetic sampling, 48 h burn-in on
 black = print in white (one colour) on a brand-blue (#1F6FEB) enclosure by pad-print or UV print;
 the red hairline is the outline only, do not print it. `face-preview.png` shows how it will look.
 For the Thingy:91 X prototypes, print it in white on blue vinyl sticker stock and apply it to the case.
+
+## Giveaway tags (pre-printed QR, no engraving)
+
+1. Sign in as an admin → **Review reports → QR tag batches** → enter how many (up to 2,000) and a label → **Make batch + download**.
+2. Send the spreadsheet (`tag_id, qr_url`) to a tag printer that does serialized / variable-data QR printing (UV print on
+   aluminium or acrylic, or epoxy-dome stickers). Each tag: the QR code for `qr_url` on the back, the `tag_id` printed small
+   underneath (people can type it if a camera can't read the code), TrackMyPet logo + "SCAN IF FOUND" on the front.
+   Ask for a test sheet first and scan every code on it.
+3. Hand tags out with no instructions needed: the **first person to scan a new tag** sees "New TrackMyPet tag → Link it to
+   my pet", signs up (or logs in), adds their pet, and the tag links itself. After that every scan alerts them.
+4. The batch list shows how many tags from each batch have been linked, so you can see which events or shelters work best.
