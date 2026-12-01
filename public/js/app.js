@@ -831,11 +831,11 @@ async function runFoundMatch(d, ph) {
     }
     const alerted = new Set();
     for (const r of alerts) {
-      if (alerted.has(r.pet.ownerId) || r.pet.ownerId === S.me) continue;
+      if (alerted.has(r.pet.ownerId)) continue;
       alerted.add(r.pet.ownerId);
       await notify(r.pet.ownerId, { kind: "match", title: `${r.score}% photo match: someone found a ${d.species} that looks like ${r.pet.name}`, body: `Found at ${d.where} — pet is ${d.custody}. ${r.reason}`, petId: r.pet.id, postId, score: r.score, photo: ph[0], fromName: me.displayName || "Finder", fromPhone: d.phone, fromEmail: d.email });
     }
-    renderMatches(out, results.slice(0, 6), alerts.filter((r) => r.pet.ownerId !== S.me), usedAI, desc, postId);
+    renderMatches(out, results.slice(0, 6), alerts, usedAI, desc, postId);
     out.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
     console.error(e);
@@ -851,8 +851,8 @@ function renderMatches(out, rows, alerts, usedAI, desc, postId) {
     <div class="row between"><h2>${alerts.length ? `${alerts.length} owner${alerts.length > 1 ? "s" : ""} alerted` : "No strong match yet"}</h2>${postId ? `<a class="btn sm" href="#post-${esc(postId)}">View your found post</a>` : ""}</div>
     ${desc && desc.summary ? `<p class="small muted" style="margin:0">What the matcher saw: ${esc(desc.summary)}</p>` : ""}
     ${!usedAI ? `<div class="banner info small">Photo AI isn't available in this view, so these are detail-based suggestions. No owners were auto-alerted — tap “Alert owner” if one looks right.</div>` : ""}
-    ${alerts.length ? `<div class="banner ok small">Owners of matches scoring ${MATCH_THRESHOLD}%+ were notified with your photo and contact details. They'll reach out — keep the pet safe and give them water.</div>` : `<div class="banner info small">We didn't find a ${MATCH_THRESHOLD}%+ match. Your found alert is live for the neighbourhood, and new lost reports are checked against it automatically.</div>`}
-    ${rows.length ? rows.map((r) => `<div class="match">${photoOrPh((r.pet.photos || [])[0], "", r.pet.name)}<div><b>${esc(r.pet.name)}</b> <span class="tag ${r.pet.status === "lost" ? "lost" : "home"}">${r.pet.status === "lost" ? "reported lost" : "registered"}</span><div class="small muted">${esc([r.pet.breed, r.pet.color].filter(Boolean).join(" · "))}</div><div class="small">${esc(r.reason)}</div><div class="meter" style="margin-top:6px"><i style="width:${r.score}%"></i></div></div><div style="text-align:right"><div class="score ${r.score >= MATCH_THRESHOLD ? "hi" : "mid"}">${r.score}%</div>${r.pet.ownerId === S.me ? `<span class="small" style="color:var(--teal-ink);font-weight:700">Your pet</span>` : alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Alerted</span>` : `<button class="btn sm" data-alert="${esc(r.pet.id)}">Alert owner</button>`}</div></div>`).join("") : `<p class="muted">No registered ${esc("pets")} of that species to compare yet.</p>`}
+    ${alerts.length && alerts.every((a) => a.pet.ownerId === S.me) ? `<div class="banner ok small">This looks like your own pet (${MATCH_THRESHOLD}%+ match). We sent the alert to you, so check your bell to see what an owner receives.</div>` : alerts.length ? `<div class="banner ok small">Owners of matches scoring ${MATCH_THRESHOLD}%+ were notified with your photo and contact details. They'll reach out — keep the pet safe and give them water.</div>` : `<div class="banner info small">We didn't find a ${MATCH_THRESHOLD}%+ match. Your found alert is live for the neighbourhood, and new lost reports are checked against it automatically.</div>`}
+    ${rows.length ? rows.map((r) => `<div class="match">${photoOrPh((r.pet.photos || [])[0], "", r.pet.name)}<div><b>${esc(r.pet.name)}</b> <span class="tag ${r.pet.status === "lost" ? "lost" : "home"}">${r.pet.status === "lost" ? "reported lost" : "registered"}</span><div class="small muted">${esc([r.pet.breed, r.pet.color].filter(Boolean).join(" · "))}</div><div class="small">${esc(r.reason)}</div><div class="meter" style="margin-top:6px"><i style="width:${r.score}%"></i></div></div><div style="text-align:right"><div class="score ${r.score >= MATCH_THRESHOLD ? "hi" : "mid"}">${r.score}%</div>${r.pet.ownerId === S.me && alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Your pet · alert sent to you</span>` : r.pet.ownerId === S.me ? `<span class="small" style="color:var(--teal-ink);font-weight:700">Your pet</span>` : alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Alerted</span>` : `<button class="btn sm" data-alert="${esc(r.pet.id)}">Alert owner</button>`}</div></div>`).join("") : `<p class="muted">No registered ${esc("pets")} of that species to compare yet.</p>`}
   </div>`;
   $$("[data-alert]", out).forEach((b) => (b.onclick = () => finderMessage(petById(b.dataset.alert), postId)));
 }
