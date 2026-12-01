@@ -160,6 +160,8 @@
         verify: (token) => req("POST", "/api/auth/verify", { token }),
         resendVerify: () => req("POST", "/api/auth/resend-verify"),
       },
+      pushSubscribe: (subscription) => req("POST", "/api/push", { subscription }),
+      pushUnsubscribe: (subscription) => req("DELETE", "/api/push", { subscription }),
       geocode: (q) => req("GET", "/api/geocode?q=" + encodeURIComponent(q)),
       report: (postId, reason, note) => req("POST", "/api/reports", { postId, reason, note }),
       feedback: (data) => req("POST", "/api/feedback", data),
