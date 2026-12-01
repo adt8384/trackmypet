@@ -722,18 +722,49 @@ async function reunite(p) {
   });
 }
 
+
+/* ------------------------------------------------------------------ a pet's QR code: print, download */
+function qrCard(p) {
+  const tag = p.tagId ? ` It also works with ${esc(p.name)}'s tag ${esc(p.tagId)}.` : "";
+  return `<div class="card pad qrcard" id="qr">
+    <div class="qrimg">${PrintKit.qrSvg(petUrl(p), 168, "#111", 4)}</div>
+    <div class="stack-sm" style="min-width:0">
+      <h2 style="margin:0">${esc(p.name)}'s QR code</h2>
+      <p class="small muted" style="margin:0">Anyone who scans it with a phone camera sees ${esc(p.name)}'s photo and how to reach you, and you get an alert. No app needed.${tag}</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn primary" data-qrsheet>${ico("print")} Print collar tags (PDF)</button>
+        <button class="btn" data-qrpng>Download image (PNG)</button>
+        <button class="btn" data-qrsvg>For printers &amp; engravers (SVG)</button>
+      </div>
+      <p class="small muted" style="margin:0">Print the PDF on waterproof sticker paper, or laminate a tag and attach it to the collar. Scan one with your phone before using it.</p>
+    </div>
+  </div>`;
+}
+function bindQrCard(p) {
+  const url = petUrl(p), c = p.contact || {}, name = (p.name || "pet").replace(/[^A-Za-z0-9-]+/g, "-");
+  const go = async (fn) => { try { await fn(); } catch (e) { console.error(e); toast(e && e.code === "cancelled" ? "Download cancelled" : "Couldn't save the file here"); } };
+  const sheet = $("[data-qrsheet]"), png = $("[data-qrpng]"), svg = $("[data-qrsvg]");
+  if (sheet) sheet.onclick = () => go(async () => { await S.P.download(`${name}-qr-tags.pdf`, await PrintKit.tagSheetPdf(p, url, c.showPhone ? c.phone : "")); toast("Saved: print it, cut the circles out, then laminate"); });
+  if (png) png.onclick = () => go(async () => { const blob = await (await fetch(PrintKit.qrPng(url, 1200, 4))).blob(); await S.P.download(`${name}-qr.png`, blob); });
+  if (svg) svg.onclick = () => go(() => S.P.download(`${name}-qr.svg`, new Blob([PrintKit.qrSvg(url, 1000, "#000", 4)], { type: "image/svg+xml" })));
+}
+
 /* ------------------------------------------------------------------ pets */
 routes.pets = function () {
   if (S.P.auth && !S.me) { $("#view").innerHTML = `<div class="card empty">${speciesIcon()}<p><b>Register your pets</b><br>Create a free account to add pet profiles, print flyers and QR tags, and get alerts.</p><div class="row" style="justify-content:center"><a class="btn primary" href="#signup">Sign up</a><a class="btn" href="#login">Log in</a></div></div>`; return; }
   const mine = myPets();
   $("#view").innerHTML = `<div class="stack">
-    <div class="row between"><h1>My pets</h1><button class="btn primary" id="addPet">+ Add a pet</button></div>
+    <div class="row between"><h1>My pets</h1><div class="row" style="gap:8px">${mine.length ? `<button class="btn" id="printQr">${ico("print")} Print QR tags</button>` : ""}<button class="btn primary" id="addPet">+ Add a pet</button></div></div>
     ${PREMIUM_LIVE && !isPremium() ? `<p class="small muted">Free plan: up to ${FREE_PET_LIMIT} pet profiles. <a href="#plans">Premium</a> is unlimited.</p>` : ""}
     ${mine.length ? `<div class="petgrid">${mine.map((p) => `<a class="card petcard" href="#pet-${esc(p.id)}">${photoOrPh((p.photos || [])[0], "", p.name)}<div class="meta"><div class="row between"><b>${esc(p.name)}</b><span class="tag ${p.status === "lost" ? "lost" : "home"}">${p.status === "lost" ? "Lost" : "Home"}</span></div><div class="small muted">${esc([p.breed, p.species].filter(Boolean).join(" · "))}</div>${p.tagId ? `<div class="small" style="color:var(--teal);font-weight:700">Live tag linked</div>` : ""}</div></a>`).join("")}</div>`
       : `<div class="card empty">${speciesIcon()}<p><b>Create your pet's profile</b><br>Photos and details let neighbours and our photo matcher recognise them if they ever go missing.</p><button class="btn primary" id="addPet2">Add your first pet</button></div>`}
   </div>`;
   const add = () => { if (PREMIUM_LIVE && !isPremium() && mine.length >= FREE_PET_LIMIT) { toast(`Free plan holds ${FREE_PET_LIMIT} pets — upgrade for more`); location.hash = "#plans"; return; } petForm(); };
   $("#addPet").onclick = add; if ($("#addPet2")) $("#addPet2").onclick = add;
+  if ($("#printQr")) $("#printQr").onclick = () => {
+    if (mine.length === 1) { location.hash = "#pet-" + mine[0].id; setTimeout(() => { const q = $("#qr"); if (q) q.scrollIntoView({ behavior: "smooth", block: "center" }); }, 250); return; }
+    openModal("Print QR tags for…", `<div class="stack-sm">${mine.map((p) => `<a class="btn" href="#pet-${esc(p.id)}" data-goqr>${esc(p.name)}</a>`).join("")}</div>`, () => $$("[data-goqr]").forEach((a) => (a.onclick = () => { closeModal(); setTimeout(() => { const q = $("#qr"); if (q) q.scrollIntoView({ behavior: "smooth", block: "center" }); }, 300); })));
+  };
 };
 
 function petForm(pet) {
@@ -807,16 +838,16 @@ routes.pet = function (id) {
         ${p.status === "lost" && p.lostInfo ? `<div class="banner warn small"><b>Missing since ${esc(new Date(p.lostInfo.since || p.updatedAt).toLocaleDateString())}</b> — last seen ${esc(p.lostInfo.lastSeen || "")}</div>` : ""}
       </div>
     </div>
+    ${mine ? qrCard(p) : ""}
     ${mine ? `<div class="card pad stack">
       <div class="row">
         ${p.status === "lost" ? `<button class="btn" id="homeBtn">Mark safe at home</button>` : `<button class="btn red" id="lostBtn">Report ${esc(p.name)} lost</button>`}
         <button class="btn" id="flyerBtn">Printable flyer (PDF)</button>
-        <button class="btn" id="qrBtn">Print QR collar tags</button>
         <button class="btn" id="sharePetBtn">${ico("share")} Share</button>
         <button class="btn" id="editBtn">Edit</button>
         <button class="btn ghost" id="delBtn">Delete</button>
       </div>
-      <div class="qrbox">${PrintKit.qrSvg(petUrl(p), 112)}<div class="small"><b>${esc(p.name)}'s QR code</b><br><span class="muted">Anyone who scans it lands on ${esc(p.name)}'s page and alerts you instantly — no app needed. ${p.tagId ? "Linked to live tag " + esc(p.tagId) + "." : ""}</span></div></div>
+
       <div class="row between"><span class="small muted">Live location: ${p.tagId ? `<a href="#tags">tag ${esc(p.tagId)}</a>` : "no tag linked"}</span>${!p.tagId ? `<a class="btn sm" href="#tags">${isPremium() ? "Link a live tag" : "Get a live GPS tag"}</a>` : ""}</div>
     </div>` : `<div class="card pad stack">
       <h2>Found or spotted ${esc(p.name)}?</h2>
@@ -829,7 +860,7 @@ routes.pet = function (id) {
     if ($("#lostBtn")) $("#lostBtn").onclick = () => lostForm(p);
     if ($("#homeBtn")) $("#homeBtn").onclick = () => lostPost ? reunite(lostPost) : guard(() => S.P.update("pets", p.id, { status: "home", lostInfo: null }), "Marked safe");
     $("#flyerBtn").onclick = () => flyerFor(p, lostPost);
-    $("#qrBtn").onclick = async () => { try { const blob = await PrintKit.tagSheetPdf(p, petUrl(p), c.showPhone ? c.phone : ""); await S.P.download(`${p.name}-qr-tags.pdf`, blob); } catch (e) { toast("Couldn't save the PDF here"); } };
+    bindQrCard(p);
     $("#editBtn").onclick = () => petForm(p);
     $("#delBtn").onclick = () => confirmBox(`Delete ${p.name}?`, "This removes the profile and its photos.", "Delete", async () => { await guard(() => S.P.remove("pets", p.id), "Profile deleted"); location.hash = "#pets"; });
   } else {

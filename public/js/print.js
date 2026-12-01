@@ -13,15 +13,16 @@
     return m;
   }
 
-  function qrSvg(text, px = 160, fg = "#111") {
-    const m = qrMatrix(text), n = m.length, q = 2, s = n + q * 2;
+  // q = quiet zone (white border) in modules; 4 is the QR standard, safest for printing and engraving
+  function qrSvg(text, px = 160, fg = "#111", q = 2) {
+    const m = qrMatrix(text), n = m.length, s = n + q * 2;
     let d = "";
     m.forEach((row, r) => row.forEach((on, c) => { if (on) d += `M${c + q} ${r + q}h1v1h-1z`; }));
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${s} ${s}" width="${px}" height="${px}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="${s}" height="${s}" fill="#fff"/><path d="${d}" fill="${fg}"/></svg>`;
   }
 
-  function qrPng(text, px = 600) {
-    const m = qrMatrix(text), n = m.length, q = 2, s = n + q * 2, k = Math.floor(px / s);
+  function qrPng(text, px = 600, q = 2) {
+    const m = qrMatrix(text), n = m.length, s = n + q * 2, k = Math.max(1, Math.floor(px / s));
     const c = document.createElement("canvas");
     c.width = c.height = s * k;
     const g = c.getContext("2d");
