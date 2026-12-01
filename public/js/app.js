@@ -454,7 +454,7 @@ function bindPostActions(root) {
     if (act === "flyer") { const pet = petById(p.petId); if (pet) return flyerFor(pet, p); }
     if (act === "share") return sharePost(p);
     if (act === "reunite") return reunite(p);
-    if (act === "delpost") return confirmBox("Delete this post?", "It will be removed from the neighbourhood feed.", "Delete", async () => { await guard(() => S.P.remove("posts", p.id), "Post deleted"); });
+    if (act === "delpost") return confirmBox("Delete this post?", "It will be removed from the Paw Feed.", "Delete", async () => { await guard(() => S.P.remove("posts", p.id), "Post deleted"); });
   });
 }
 
@@ -765,7 +765,7 @@ routes.found = function () {
       <div class="grid2"><div class="field"><label class="lbl" for="f4">Neighbourhood</label><input class="in" id="f4" name="neighborhood" value="${esc(me.neighborhood || "")}"></div><div class="field"><label class="lbl" for="f5">ZIP / postcode</label><input class="in" id="f5" name="zip" value="${esc(me.zip || "")}"></div></div>
       <div class="field"><label class="lbl" for="f6">Is the pet with you now?</label><select class="in" id="f6" name="custody"><option value="with me">Yes, safe with me</option><option value="seen only">No, just seen</option><option value="at shelter/vet">Taken to a shelter or vet</option></select></div>
       <div class="grid2"><div class="field"><label class="lbl" for="f7">Your phone</label><input class="in" id="f7" name="phone" type="tel" value="${esc(me.phone || "")}"></div><div class="field"><label class="lbl" for="f8">Your e-mail</label><input class="in" id="f8" name="email" type="email" value="${esc(me.email || "")}"></div></div>
-      <label class="check"><input type="checkbox" name="post" checked> Also post a "found" alert to the neighbourhood feed</label>
+      <label class="check"><input type="checkbox" name="post" checked> Also post a "found" alert to the Paw Feed</label>
       <button class="btn primary" id="ffGo">Search the pet database</button>
     </form>
     <div id="matchOut"></div>
