@@ -802,8 +802,8 @@ async function runFoundMatch(d, ph) {
     if (usedAI) { try { desc = await describePhoto(ph[0]); } catch (e) { console.warn(e); } }
     const sp = (desc && norm(desc.species)) || species;
     setStep(1);
-    let pool = S.pets.filter((p) => (p.photos || []).length && norm(p.species) === (sp || species) && p.ownerId !== S.me);
-    if (!pool.length && sp !== species) pool = S.pets.filter((p) => (p.photos || []).length && norm(p.species) === species && p.ownerId !== S.me);
+    let pool = S.pets.filter((p) => (p.photos || []).length && norm(p.species) === (sp || species));
+    if (!pool.length && sp !== species) pool = S.pets.filter((p) => (p.photos || []).length && norm(p.species) === species);
     if (usedAI) {
       const k = Math.max(1, Math.min(8, slots - 1));
       const ranked = pool.map((p) => ({ p, s: desc ? textOverlapScore(desc, p) + (sameArea(d, p) ? 2 : 0) : (p.status === "lost" ? 3 : 0) })).sort((a, b) => b.s - a.s);
@@ -831,16 +831,16 @@ async function runFoundMatch(d, ph) {
     }
     const alerted = new Set();
     for (const r of alerts) {
-      if (alerted.has(r.pet.ownerId)) continue;
+      if (alerted.has(r.pet.ownerId) || r.pet.ownerId === S.me) continue;
       alerted.add(r.pet.ownerId);
       await notify(r.pet.ownerId, { kind: "match", title: `${r.score}% photo match: someone found a ${d.species} that looks like ${r.pet.name}`, body: `Found at ${d.where} — pet is ${d.custody}. ${r.reason}`, petId: r.pet.id, postId, score: r.score, photo: ph[0], fromName: me.displayName || "Finder", fromPhone: d.phone, fromEmail: d.email });
     }
-    renderMatches(out, results.slice(0, 6), alerts, usedAI, desc, postId);
+    renderMatches(out, results.slice(0, 6), alerts.filter((r) => r.pet.ownerId !== S.me), usedAI, desc, postId);
     out.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
     console.error(e);
     const code = e && e.code;
-    out.innerHTML = `<div class="card pad stack-sm"><h3>Matching couldn't finish</h3><p class="muted">${code === "not_granted" ? "Photo matching needs permission to use Claude. Allow it when asked, or post a found alert so owners can recognise the pet." : code === "rate_limited" ? "Too many requests right now — try again in a minute." : "Something went wrong. Your photo is still here — try again."}</p></div>`;
+    out.innerHTML = `<div class="card pad stack-sm"><h3>Matching couldn't finish</h3><p class="muted">${code === "not_granted" ? "Photo matching needs permission to use Claude. Allow it when asked, or post a found alert so owners can recognise the pet." : code === "rate_limited" ? "Too many requests right now — try again in a minute." : "Photo matching failed: " + esc((e && e.message) || "unknown error") + ". Your photo is still here — try again."}</p></div>`;
     if (code === "not_granted") S.aiImages = 0;
   }
 }
@@ -852,7 +852,7 @@ function renderMatches(out, rows, alerts, usedAI, desc, postId) {
     ${desc && desc.summary ? `<p class="small muted" style="margin:0">What the matcher saw: ${esc(desc.summary)}</p>` : ""}
     ${!usedAI ? `<div class="banner info small">Photo AI isn't available in this view, so these are detail-based suggestions. No owners were auto-alerted — tap “Alert owner” if one looks right.</div>` : ""}
     ${alerts.length ? `<div class="banner ok small">Owners of matches scoring ${MATCH_THRESHOLD}%+ were notified with your photo and contact details. They'll reach out — keep the pet safe and give them water.</div>` : `<div class="banner info small">We didn't find a ${MATCH_THRESHOLD}%+ match. Your found alert is live for the neighbourhood, and new lost reports are checked against it automatically.</div>`}
-    ${rows.length ? rows.map((r) => `<div class="match">${photoOrPh((r.pet.photos || [])[0], "", r.pet.name)}<div><b>${esc(r.pet.name)}</b> <span class="tag ${r.pet.status === "lost" ? "lost" : "home"}">${r.pet.status === "lost" ? "reported lost" : "registered"}</span><div class="small muted">${esc([r.pet.breed, r.pet.color].filter(Boolean).join(" · "))}</div><div class="small">${esc(r.reason)}</div><div class="meter" style="margin-top:6px"><i style="width:${r.score}%"></i></div></div><div style="text-align:right"><div class="score ${r.score >= MATCH_THRESHOLD ? "hi" : "mid"}">${r.score}%</div>${alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Alerted</span>` : `<button class="btn sm" data-alert="${esc(r.pet.id)}">Alert owner</button>`}</div></div>`).join("") : `<p class="muted">No registered ${esc("pets")} of that species to compare yet.</p>`}
+    ${rows.length ? rows.map((r) => `<div class="match">${photoOrPh((r.pet.photos || [])[0], "", r.pet.name)}<div><b>${esc(r.pet.name)}</b> <span class="tag ${r.pet.status === "lost" ? "lost" : "home"}">${r.pet.status === "lost" ? "reported lost" : "registered"}</span><div class="small muted">${esc([r.pet.breed, r.pet.color].filter(Boolean).join(" · "))}</div><div class="small">${esc(r.reason)}</div><div class="meter" style="margin-top:6px"><i style="width:${r.score}%"></i></div></div><div style="text-align:right"><div class="score ${r.score >= MATCH_THRESHOLD ? "hi" : "mid"}">${r.score}%</div>${r.pet.ownerId === S.me ? `<span class="small" style="color:var(--teal-ink);font-weight:700">Your pet</span>` : alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Alerted</span>` : `<button class="btn sm" data-alert="${esc(r.pet.id)}">Alert owner</button>`}</div></div>`).join("") : `<p class="muted">No registered ${esc("pets")} of that species to compare yet.</p>`}
   </div>`;
   $$("[data-alert]", out).forEach((b) => (b.onclick = () => finderMessage(petById(b.dataset.alert), postId)));
 }

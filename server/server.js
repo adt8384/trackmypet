@@ -265,7 +265,7 @@ function fanOutArea(post) {
 }
 
 /* ----------------------------------------------------------------- AI */
-async function claude(prompt, images) {
+async function claude(prompt, images, maxTokens = 1500) {
   const content = [];
   (images || []).slice(0, 12).forEach((u, i) => {
     const m = /^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/.exec(u || "");
@@ -275,11 +275,24 @@ async function claude(prompt, images) {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: env.ANTHROPIC_MODEL || "claude-sonnet-5-5", max_tokens: 1500, messages: [{ role: "user", content }] }),
+    body: JSON.stringify({ model: env.ANTHROPIC_MODEL || "claude-sonnet-5-5", max_tokens: maxTokens, messages: [{ role: "user", content }] }),
   });
   const j = await r.json();
-  if (!r.ok) throw new Error((j.error && j.error.message) || "AI error");
+  if (!r.ok) { console.error("Anthropic API error", r.status, j.error); throw new Error("Anthropic API: " + ((j.error && j.error.message) || r.status)); }
   return (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+}
+
+// Tiny live test of the key + model (text only, cached for a minute so it can't be used to run up the bill).
+let aiCheckCache = null;
+async function aiCheck() {
+  const model = env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
+  if (!env.ANTHROPIC_API_KEY) return { ok: false, model, error: "ANTHROPIC_API_KEY is not set" };
+  if (aiCheckCache && Date.now() - aiCheckCache.at < 60000) return aiCheckCache.result;
+  let result;
+  try { await claude("Reply with the word ok.", [], 5); result = { ok: true, model }; }
+  catch (e) { result = { ok: false, model, error: e.message }; }
+  aiCheckCache = { at: Date.now(), result };
+  return result;
 }
 
 /* ----------------------------------------------------------------- tags */
@@ -400,11 +413,12 @@ async function api(req, res, parts, url) {
   if (coll === "health") return send(res, 200, { ok: true, storage: store.kind, persistent: store.kind === "postgres" || !(env.RENDER || env.RAILWAY_ENVIRONMENT) || /^\/var\/data\//.test(env.DATA_FILE || ""), demoLogin: db.accounts[DEMO_EMAIL] ? DEMO_EMAIL : "", profiles: Object.keys(db.profiles).length, pets: Object.keys(db.pets).length, posts: Object.keys(db.posts).length });
   if (coll === "ai") {
     if (id === "status" && req.method === "GET") return send(res, 200, { enabled: !!env.ANTHROPIC_API_KEY });
+    if (id === "check" && req.method === "GET") return send(res, 200, await aiCheck());
     if (req.method !== "POST") return send(res, 405, "method");
     if (!env.ANTHROPIC_API_KEY) return send(res, 503, { error: "AI not configured" });
     const { prompt, images } = JSON.parse(await readBody(req));
     try { return send(res, 200, { text: await claude(String(prompt || ""), images) }); }
-    catch (e) { return send(res, 502, { error: e.message }); }
+    catch (e) { console.error("ai", e.message); return send(res, 502, { error: e.message }); }
   }
   if (coll === "tags" && sub === "key" && req.method === "GET") {
     const tag = db.tags[id];
