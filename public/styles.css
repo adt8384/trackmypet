@@ -340,5 +340,5 @@ div.poster-photo{display:grid;place-items:center}
 .post.kind-lost .media::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 4px var(--red);pointer-events:none}
 @media(max-width:760px){.media{border-radius:0}}
 /* wordmark: one colour, rounded (matches brand/logo-horizontal.svg) */
-.brand .wm{font-family:var(--disp);font-weight:700;font-size:23px;letter-spacing:-.01em;color:var(--ink)}
+.brand .wm{font-family:var(--disp);font-weight:700;font-size:23px;letter-spacing:-.01em;color:light-dark(#1f6feb,#6ea8ff)}
 .brand svg{width:42px;height:42px}
