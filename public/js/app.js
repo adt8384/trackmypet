@@ -425,6 +425,7 @@ routes.feed = function () {
     ${pushBanner()}
     ${S.P.auth && !S.me ? guestHero() : ""}
     ${S.filter === "all" && !S.q ? missingBoard() : ""}
+    ${walkCard()}
     <div class="row ctarow"><a class="btn mapcta" href="#map">${ico("pin")} See lost &amp; found pets on the map</a><button class="btn" id="inviteBtn">${ico("share")} Invite neighbours</button></div>
     <div class="card pad stack-sm composer-card">
       <div class="composer">${avatar(S.me, me ? me.displayName : "?")}<textarea id="compose" rows="1" placeholder="Share a sighting or ask your neighbours…"></textarea></div>
@@ -448,6 +449,7 @@ routes.feed = function () {
   $("#sightBtn").addEventListener("click", () => composePost("sighting"));
   if ($("#seedBtn")) $("#seedBtn").onclick = loadSample;
   if ($("#inviteBtn")) $("#inviteBtn").onclick = inviteNeighbours;
+  bindWalkCard();
 };
 async function loadSample() {
   const b = $("#seedBtn"); b.disabled = true; b.textContent = "Loading…";
@@ -859,6 +861,7 @@ routes.lost = function () {
   $("#view").innerHTML = `<div class="stack">
     <h1>Report a lost pet</h1>
     <p class="muted" style="margin:0">We post an alert to everyone in your neighbourhood, check recent found-pet reports with photo matching, and build a printable flyer.</p>
+    <p class="small muted" style="margin:0">Also check your <a href="#shelters">local animal shelter</a> in person: found strays are often taken there.</p>
     ${lost.length ? `<div class="banner warn">${lost.map((p) => `<b>${esc(p.name)}</b> is marked lost. <a href="#pet-${esc(p.id)}">Open</a>`).join("<br>")}</div>` : ""}
     ${mine.length ? `<div class="card pad stack"><h3>Which pet is missing?</h3><div class="petgrid">${mine.map((p) => `<button class="card petcard" style="padding:0;text-align:left;cursor:pointer" data-lost="${esc(p.id)}">${photoOrPh((p.photos || [])[0], "", p.name)}<div class="meta"><b>${esc(p.name)}</b><div class="small muted">${esc(p.breed || p.species)}</div></div></button>`).join("")}</div></div>` : ""}
     <div class="card pad row between"><span>${mine.length ? "Not listed?" : "No pet profile yet?"} Create one in a minute — photos make matching work.</span><button class="btn primary" id="newPetLost">Add pet &amp; report</button></div>
@@ -927,6 +930,7 @@ routes.found = function () {
   $("#view").innerHTML = `<div class="stack">
     <h1>I found a pet</h1>
     <p class="muted" style="margin:0">Upload a photo. We compare it with every registered pet and instantly alert the owners of the top 3 matches scoring ${MATCH_THRESHOLD}% or higher.</p>
+    <a class="btn sm" href="#shelters" style="align-self:flex-start">${ico("pin")} Where to take a found pet &amp; who to call</a>
     <form id="ff" class="card pad stack">
       ${pickerHtml("Photo of the animal", "A clear face-and-body photo works best. Up to 2 photos.")}
       <div class="grid2"><div class="field"><label class="lbl" for="f1">Species</label><select class="in" id="f1" name="species"><option>dog</option><option>cat</option><option>bird</option><option>rabbit</option><option>other</option></select></div>
@@ -1025,6 +1029,7 @@ function renderMatches(out, rows, alerts, usedAI, desc, postId) {
     ${alerts.length && alerts.every((a) => a.pet.ownerId === S.me) ? `<div class="banner ok small">This looks like your own pet (${MATCH_THRESHOLD}%+ match). We sent the alert to you, so check your bell to see what an owner receives.</div>` : alerts.length ? `<div class="banner ok small">Owners of matches scoring ${MATCH_THRESHOLD}%+ were notified with your photo and contact details. They'll reach out — keep the pet safe and give them water.</div>` : `<div class="banner info small">We didn't find a ${MATCH_THRESHOLD}%+ match. Your found alert is live for the neighbourhood, and new lost reports are checked against it automatically.</div>`}
     ${rows.length ? rows.map((r) => `<div class="match">${photoOrPh((r.pet.photos || [])[0], "", r.pet.name)}<div><b>${esc(r.pet.name)}</b> <span class="tag ${r.pet.status === "lost" ? "lost" : "home"}">${r.pet.status === "lost" ? "reported lost" : "registered"}</span><div class="small muted">${esc([r.pet.breed, r.pet.color].filter(Boolean).join(" · "))}</div><div class="small">${esc(r.reason)}</div><div class="meter" style="margin-top:6px"><i style="width:${r.score}%"></i></div></div><div style="text-align:right"><div class="score ${r.score >= MATCH_THRESHOLD ? "hi" : "mid"}">${r.score}%</div>${r.pet.ownerId === S.me && alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Your pet · alert sent to you</span>` : r.pet.ownerId === S.me ? `<span class="small" style="color:var(--teal-ink);font-weight:700">Your pet</span>` : alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Alerted</span>` : `<button class="btn sm" data-alert="${esc(r.pet.id)}">Alert owner</button>`}</div></div>`).join("") : `<p class="muted">No registered ${esc("pets")} of that species to compare yet.</p>`}
   </div>`;
+  out.insertAdjacentHTML("beforeend", `<div class="card pad stack-sm"><h3>Next steps</h3><p class="small muted" style="margin:0">Keep the pet safe if you can, and report it to your local animal shelter so its owner can find it there too.</p><a class="btn sm" href="#shelters" style="align-self:flex-start">${ico("pin")} Where to take a found pet</a></div>`);
   $$("[data-alert]", out).forEach((b) => (b.onclick = () => finderMessage(petById(b.dataset.alert), postId)));
 }
 
@@ -1108,10 +1113,99 @@ routes.scan = function (tagId) {
 };
 
 /* ------------------------------------------------------------------ alerts */
+/* ------------------------------------------------------------------ found-pet help: shelters, rescues, fosters */
+function regionFor(zip, town) {
+  const R = (window.TMP_RESOURCES || {}).regions || [];
+  const z = String(zip || "").trim().slice(0, 5), t = norm(town);
+  return R.find((r) => r.zips.includes(z)) || R.find((r) => t && r.towns.some((x) => t.includes(x))) || null;
+}
+function placeCard(pl) {
+  const maps = pl.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pl.address)}` : "";
+  return `<div class="card pad stack-sm place">
+    <div class="row between" style="align-items:flex-start"><b>${esc(pl.name)}</b>${pl.nokill ? `<span class="tag home">No-kill</span>` : ""}</div>
+    <div class="small">${esc(pl.what)}</div>
+    ${pl.address ? `<div class="small muted">${ico("pin")} ${esc(pl.address)}</div>` : ""}
+    <div class="row" style="gap:8px;flex-wrap:wrap">${pl.phone ? `<a class="btn sm primary" href="${esc(telHref(pl.phone))}">${ico("phone")} ${esc(pl.phone)}</a>` : ""}${maps ? `<a class="btn sm" href="${esc(maps)}" target="_blank" rel="noopener">Directions</a>` : ""}${pl.url ? `<a class="btn sm" href="${esc(pl.url)}" target="_blank" rel="noopener">Website</a>` : ""}</div>
+  </div>`;
+}
+routes.shelters = function (zipArg) {
+  const me = myProfile() || {};
+  const zip = zipArg || S.shelterZip || me.zip || "";
+  const reg = regionFor(zip, me.neighborhood);
+  const res = window.TMP_RESOURCES || { regions: [], everywhere: [] };
+  const group = (kind) => reg ? reg.places.filter((p) => p.kind === kind) : [];
+  $("#view").innerHTML = `<div class="stack">
+    <h1>Where to take a found pet</h1>
+    <form id="shz" class="row" style="gap:8px;flex-wrap:nowrap"><input class="in" id="shzIn" name="zip" inputmode="numeric" placeholder="Your ZIP code" value="${esc(zip)}" aria-label="ZIP code"><button class="btn primary">Show</button></form>
+    <div class="card pad stack-sm"><h3>Found a pet? Do this first</h3>
+      <ol class="small" style="margin:0;padding-left:20px;display:grid;gap:6px">
+        <li>Keep them safe, with water, away from traffic. Don't chase a scared pet.</li>
+        <li>Check the collar. Scan any QR tag with your phone camera: the owner is alerted straight away.</li>
+        <li>Report it with a photo in <a href="#found">I found a pet</a>. We check it against every registered pet.</li>
+        <li>Report it to your local animal shelter too: owners search there first. Any vet or shelter can scan for a microchip.</li>
+      </ol>
+      ${reg && reg.holdNote ? `<p class="small muted" style="margin:0">${esc(reg.holdNote)}</p>` : ""}</div>
+    ${reg ? `<h2>${esc(reg.name)}</h2>
+      <h3 style="margin:0">Report it here</h3>${group("report").map(placeCard).join("")}
+      ${group("rescue").length ? `<h3 style="margin:0">No-kill shelters &amp; rescues</h3>${group("rescue").map(placeCard).join("")}` : ""}
+      ${group("foster").length ? `<h3 style="margin:0">Foster volunteering</h3>${group("foster").map(placeCard).join("")}` : ""}`
+    : `<div class="card pad stack-sm"><h3>${zip ? "We don't have local listings for " + esc(zip) + " yet" : "Enter your ZIP code"}</h3><p class="small muted" style="margin:0">Search the web for your city or county "animal control" or "animal services": that's where found strays are reported and owners look first. We're adding areas as TrackMyPet grows.</p></div>`}
+    <h3 style="margin:0">Also list it online (free)</h3>${(res.everywhere || []).map(placeCard).join("")}
+    <p class="small muted">Hours and services change; check the website or call before you go. Shelter or rescue missing? <a href="#feedback">Tell us</a>.</p>
+  </div>`;
+  $("#shz").addEventListener("submit", (e) => { e.preventDefault(); S.shelterZip = $("#shzIn").value.trim(); routes.shelters(S.shelterZip); });
+};
+
+/* ------------------------------------------------------------------ "On my walk": walkers, sitters and trainers */
+const WALK_MINUTES = 120, WALK_RADIUS_M = 1600;
+function onWalk() { const w = (myProfile() || {}).onWalk; return w && w.until > Date.now() ? w : null; }
+function walkCard() {
+  const me = myProfile(); if (!me || !me.proRole) return "";
+  const w = onWalk();
+  if (!w) return `<div class="card pad stack-sm walkcard"><div class="row between"><h3 style="margin:0">${ico("pin")} On a walk?</h3><span class="tag general">${esc({ walker: "Dog walker", sitter: "Pet sitter", trainer: "Trainer" }[me.proRole] || "Pro")}</span></div>
+    <p class="small muted" style="margin:0">Get alerts for lost pets within about a mile of where you're walking, for the next 2 hours.</p>
+    <button class="btn primary" id="walkGo">Start my walk</button></div>`;
+  const near = S.posts.filter((p) => p.type === "lost" && p.status !== "reunited" && hasXY(p)).map((p) => ({ p, m: metersBetween(w, p) })).filter((x) => x.m <= WALK_RADIUS_M).sort((a, b) => a.m - b.m);
+  const end = new Date(w.until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return `<div class="card pad stack-sm walkcard on"><div class="row between"><h3 style="margin:0">${ico("pin")} You're on a walk</h3><button class="btn sm" id="walkStop">End walk</button></div>
+    <p class="small muted" style="margin:0">Lost-pet alerts within about a mile until ${esc(end)}.</p>
+    ${near.length ? `<b class="small">Keep an eye out for:</b>${near.slice(0, 4).map(({ p, m }) => `<a class="row walkpet" href="#post-${esc(p.id)}">${photoOrPh(p.photo || ((petById(p.petId) || {}).photos || [])[0], "", p.petName)}<span><b>${esc(p.petName || "Lost " + (p.species || "pet"))}</b><br><span class="small muted">${(m / 1609.34).toFixed(1)} mi · ${esc(p.where || "")}</span></span></a>`).join("")}`
+      : `<p class="small" style="margin:0">No lost pets reported near you right now.</p>`}</div>`;
+}
+function hereNow() {
+  return new Promise((ok, no) => {
+    if (!navigator.geolocation) return no(new Error("no geolocation"));
+    navigator.geolocation.getCurrentPosition((p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude }), no, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+  });
+}
+async function startWalk() {
+  let at;
+  try { at = await hereNow(); } catch (e) { toast("Allow location so we can alert you about pets near your walk"); return; }
+  const ok = await guard(() => S.P.update("profiles", S.me, { onWalk: { lat: at.lat, lng: at.lng, until: Date.now() + WALK_MINUTES * 60e3, startedAt: Date.now() } }), "Walk started: you'll get alerts for lost pets nearby");
+  if (ok) watchWalk();
+}
+async function stopWalk() { stopWatch(); await guard(() => S.P.update("profiles", S.me, { onWalk: null }), "Walk ended"); }
+function stopWatch() { if (S.walkWatch != null && navigator.geolocation) navigator.geolocation.clearWatch(S.walkWatch); S.walkWatch = null; }
+function watchWalk() {
+  if (!navigator.geolocation || S.walkWatch != null) return;
+  S.walkWatch = navigator.geolocation.watchPosition((p) => {
+    const w = onWalk(); if (!w) return stopWatch();
+    const at = { lat: p.coords.latitude, lng: p.coords.longitude };
+    if (metersBetween(w, at) < 150 || Date.now() - (S.walkSentAt || 0) < 120e3) return; // update every 2 min / 150 m at most
+    S.walkSentAt = Date.now();
+    S.P.update("profiles", S.me, { onWalk: Object.assign({}, w, at) }).catch(() => {});
+  }, () => {}, { enableHighAccuracy: true, maximumAge: 60000 });
+}
+function bindWalkCard() {
+  if ($("#walkGo")) $("#walkGo").onclick = startWalk;
+  if ($("#walkStop")) $("#walkStop").onclick = stopWalk;
+  if (onWalk()) watchWalk();
+}
+
 routes.alerts = function () {
   const near = S.alertsCache || (S.alertsCache = neighbourhoodAlerts());
   const notes = S.notes.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  const kindTag = { message: ["general", "Message"], match: ["found", "Photo match"], sighting: ["sighting", "Sighting"], qr: ["lost", "Tag scan"], found: ["found", "Found"], claim: ["found", "Owner claim"], comment: ["general", "Comment"], zone: ["lost", "Safe zone"], system: ["general", "Update"] };
+  const kindTag = { walk: ["lost", "Near your walk"], message: ["general", "Message"], match: ["found", "Photo match"], sighting: ["sighting", "Sighting"], qr: ["lost", "Tag scan"], found: ["found", "Found"], claim: ["found", "Owner claim"], comment: ["general", "Comment"], zone: ["lost", "Safe zone"], system: ["general", "Update"] };
   $("#view").innerHTML = `<div class="stack">
     <div class="row between"><h1>Alerts</h1>${notes.some((n) => !n.read) ? `<button class="btn sm" id="readAll">Mark all read</button>` : ""}</div>
     ${near.length ? `<div class="card pad stack-sm"><h3>New in ${esc((myProfile() || {}).neighborhood || "your area")}</h3>${near.map((p) => `<a href="#post-${esc(p.id)}" class="row" style="text-decoration:none;color:inherit;flex-wrap:nowrap"><span class="tag ${esc(p.type)}">${esc(p.type)}</span><span><b>${esc(p.petName || p.species || "Pet")}</b> · ${esc(p.where || "")} <span class="small muted">${timeAgo(p.createdAt)}</span></span></a>`).join("")}</div>` : ""}
@@ -1402,6 +1496,7 @@ function profileFormHtml(p) {
     <div class="field"><label class="lbl" for="p1">Display name</label><input class="in" id="p1" name="displayName" required value="${esc(p.displayName || S.platformName || "")}"></div>
     <div class="grid2"><div class="field"><label class="lbl" for="p2">Neighbourhood</label><input class="in" id="p2" name="neighborhood" required value="${esc(p.neighborhood || "")}" placeholder="e.g. Maple Heights"></div><div class="field"><label class="lbl" for="p3">ZIP / postcode</label><input class="in" id="p3" name="zip" value="${esc(p.zip || "")}"></div></div>
     <div class="grid2"><div class="field"><label class="lbl" for="p4">Mobile (texts)</label><input class="in" id="p4" name="phone" type="tel" value="${esc(p.phone || "")}"></div><div class="field"><label class="lbl" for="p5">E-mail</label><input class="in" id="p5" name="email" type="email" value="${esc(p.email || "")}"></div></div>
+    <div class="field"><label class="lbl" for="p6">Do you work with pets?</label><select class="in" id="p6" name="proRole">${[["", "No"], ["walker", "Dog walker"], ["sitter", "Pet sitter"], ["trainer", "Dog trainer"]].map(([v, l]) => `<option value="${v}" ${(p.proRole || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select><span class="small muted">Walkers, sitters and trainers can turn on "On my walk" to get alerts for lost pets wherever they're walking.</span></div>
     <p class="small muted" style="margin:0">Alerts for lost and found pets in your neighbourhood and ZIP appear in Alerts${S.P.sendsRealMessages ? " and are texted / e-mailed to you" : ""}.</p>
     <button class="btn primary">Save</button></form>`;
 }

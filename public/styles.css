@@ -397,3 +397,9 @@ div.poster-photo{display:grid;place-items:center}
 .sharebadge .ico{width:20px;height:20px}
 .crosspost .btn{justify-content:center}
 @media (min-width:520px){.sharegrid{grid-template-columns:repeat(6,1fr)}}
+
+/* Found-pet help + walk mode */
+.place b{font-size:15px}
+.walkcard.on{border:2px solid var(--teal)}
+.walkpet{text-decoration:none;color:inherit;flex-wrap:nowrap;gap:10px;align-items:center}
+.walkpet img,.walkpet .ph{width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none}

@@ -295,7 +295,7 @@ async function geocodeMissing() {
   for (const p of Object.values(db.posts)) {
     if (p.where && typeof p.lat !== "number" && !p.geoTried) {
       const g = await geocode(placeQuery(p.where, p)); p.geoTried = true; changed++;
-      if (g) Object.assign(p, g);
+      if (g) { Object.assign(p, g); fanOutWalkers(p); }
     }
     for (const c of p.comments || []) {
       if (c.kind === "sighting" && c.where && typeof c.lat !== "number" && !c.geoTried) {
@@ -435,6 +435,33 @@ function fanOutArea(post) {
     const text = `TrackMyPet: ${title} — ${post.where || post.neighborhood || ""}\n${publicUrl()}/p/${post.id}`;
     Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, title, text), pushAll(p, title, post.where || post.neighborhood || "", "post-" + post.id, uid)]).catch(() => {});
   }
+}
+
+/** Walkers, sitters and trainers who are out on a walk get lost-pet alerts for wherever they are now. */
+const WALK_RADIUS_M = 1600; // about a mile
+function fanOutWalkers(post) {
+  if (post.type !== "lost" || post.status === "reunited" || typeof post.lat !== "number" || typeof post.lng !== "number") return 0;
+  const postId = post.id || Object.keys(db.posts).find((k) => db.posts[k] === post);
+  const done = new Set(post.walkersAlerted || []);
+  let n = 0;
+  for (const [uid, p] of Object.entries(db.profiles)) {
+    const w = p.onWalk;
+    if (!p.proRole || !w || !(w.until > Date.now()) || typeof w.lat !== "number" || uid === post.authorId || done.has(uid) || (p.blocked || []).includes(post.authorId)) continue;
+    const m = metersBetween(w, post);
+    if (m > WALK_RADIUS_M) continue;
+    const mi = (m / 1609.34).toFixed(1);
+    addNotification({ to: uid, kind: "walk", title: `Lost ${post.species || "pet"} ${mi} mi from your walk: ${post.petName || ""}`.trim(), body: `Last seen ${post.where || "nearby"}. If you spot them, tap "I saw this pet" on the alert.`, postId, petId: post.petId || "" });
+    done.add(uid); n++;
+  }
+  if (n) { post.walkersAlerted = Array.from(done); save(); }
+  return n;
+}
+function cleanWalk(w) {
+  if (w === null) return null;
+  if (!isObj(w)) return undefined;
+  const lat = +w.lat, lng = +w.lng, until = Math.min(+w.until || 0, Date.now() + 4 * 3600e3);
+  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180) || !(until > Date.now())) return undefined;
+  return { lat: +lat.toFixed(5), lng: +lng.toFixed(5), until, startedAt: +w.startedAt || Date.now() };
 }
 
 /* ----------------------------------------------------------------- AI */
@@ -809,7 +836,7 @@ async function api(req, res, parts, url) {
     if (req.method === "GET") {
       let rows = list(coll);
       if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
-      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
+      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, proRole: p.proRole || undefined, onWalk: p.id === uid ? p.onWalk : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
       if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : publicPet(p)));
       if (coll === "posts") rows = rows.map((p) => (p.authorId === uid ? p : publicPost(p)));
       if (coll === "tags") rows = rows.map((t) => (t.ownerId === uid ? t : publicTag(t)));
@@ -829,7 +856,7 @@ async function api(req, res, parts, url) {
       if (coll === "posts" && !(Math.abs(doc.lat) <= 90 && Math.abs(doc.lng) <= 180 && typeof doc.lat === "number" && typeof doc.lng === "number")) { delete doc.lat; delete doc.lng; }
       if (coll === "pets" || coll === "tags") doc.ownerId = uid;
       db[coll][nid] = doc; save();
-      if (coll === "posts") { fanOutArea(Object.assign({ id: nid }, doc)); if (doc.where && typeof doc.lat !== "number") geocodeMissing().catch(() => {}); }
+      if (coll === "posts") { fanOutArea(Object.assign({ id: nid }, doc)); fanOutWalkers(doc); if (doc.where && typeof doc.lat !== "number") geocodeMissing().catch(() => {}); }
       return send(res, 201, { id: nid });
     }
     return send(res, 405, "method");
@@ -854,6 +881,10 @@ async function api(req, res, parts, url) {
   if (!isObj(body)) return send(res, 400, "object body required");
   if (coll === "profiles" && id !== uid) return send(res, 403, "forbidden");
   if (coll === "posts") delete body.hidden;
+  if (coll === "profiles") {
+    if ("proRole" in body && !["", "walker", "sitter", "trainer"].includes(body.proRole)) delete body.proRole;
+    if ("onWalk" in body) { const w = cleanWalk(body.onWalk); if (w === undefined) delete body.onWalk; else body.onWalk = w; }
+  }
   if (coll !== "profiles" && cur && !owns(coll, cur, uid)) {
     // Neighbours may add comments to a post and record scans on a tag; nothing else.
     const allowed = coll === "posts" ? ["comments"] : coll === "tags" ? ["scans"] : [];
