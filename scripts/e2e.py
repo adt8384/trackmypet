@@ -42,7 +42,7 @@ with sync_playwright() as p:
     # flyer download
     with page.expect_download() as dl: page.click("#flyerBtn")
     d = dl.value; d.save_as(f"{OUT}/flyer.pdf")
-    with page.expect_download() as dl2: page.click("#qrBtn")
+    with page.expect_download() as dl2: page.click("[data-qrsheet]")
     dl2.value.save_as(f"{OUT}/qrtags.pdf")
     # report lost
     page.click("#lostBtn"); page.fill("#l1", "Green Lake north beach"); page.fill("#l3", "$100")
