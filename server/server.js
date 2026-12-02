@@ -1026,7 +1026,7 @@ async function api(req, res, parts, url) {
   }
   if (coll === "admin" && id === "waitlist" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
-    return send(res, 200, Object.entries(db.profiles).filter(([, p]) => p.premiumWaitlist).map(([u, p]) => ({ name: p.displayName || "", email: (accountByUid(u) || [""])[0] || p.email || "", neighborhood: p.neighborhood || "", at: p.premiumWaitlist })).sort((a, b) => b.at - a.at));
+    return send(res, 200, Object.entries(db.profiles).filter(([, p]) => p.premiumWaitlist || p.tagWaitlist).map(([u, p]) => ({ name: p.displayName || "", email: (accountByUid(u) || [""])[0] || p.email || "", neighborhood: p.neighborhood || "", premium: !!p.premiumWaitlist, tag: !!p.tagWaitlist, at: Math.max(p.premiumWaitlist || 0, p.tagWaitlist || 0) })).sort((a, b) => b.at - a.at));
   }
   if (coll === "admin" && id === "tag-batch" && req.method === "POST") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
@@ -1171,7 +1171,7 @@ async function api(req, res, parts, url) {
     if (req.method === "GET") return sendList(req, res, coll + "|" + (uid || ""), () => {
       let rows = list(coll);
       if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
-      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, freeTag: p.id === uid ? p.freeTag : undefined, proRole: p.proRole || undefined, onWalk: p.id === uid ? p.onWalk : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
+      if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, tagWaitlist: p.id === uid ? p.tagWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, freeTag: p.id === uid ? p.freeTag : undefined, proRole: p.proRole || undefined, onWalk: p.id === uid ? p.onWalk : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
       if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : publicPet(p, uid)));
       if (coll === "posts") rows = rows.map((p) => (p.authorId === uid ? p : publicPost(p)));
       if (coll === "tags") rows = rows.map((t) => (t.ownerId === uid ? t : publicTag(t)));

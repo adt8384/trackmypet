@@ -835,6 +835,29 @@ function petForm(pet) {
   function confirm_noPhoto() { toast("Add at least one photo — it's what neighbours and the matcher use."); return false; }
 }
 
+/* Engraved QR tags by mail: coming soon. Owners join a waitlist so we know the demand before stocking tags. */
+function orderTagCard(pet) {
+  const me = myProfile() || {}, on = !!me.tagWaitlist;
+  return `<div class="card pad stack-sm soon" id="orderTag">
+    <div class="row between"><h3 style="margin:0">Order an engraved tag for ${esc(pet.name)}</h3><span class="tag soon-tag">Coming soon</span></div>
+    <p class="small" style="margin:0">A laser-engraved metal tag with ${esc(pet.name)}'s QR code, already linked to this profile, so it works the moment it arrives.</p>
+    <ul class="perks">
+      <li>${ico("heart")}<span><b>Ready to clip on</b><small>Pre-linked to ${esc(pet.name)}: no set-up when it arrives.</small></span></li>
+      <li>${ico("eye")}<span><b>Alerts you when scanned</b><small>Finders scan it with any phone camera; your number stays private.</small></span></li>
+      <li>${ico("mail")}<span><b>Mailed to your door</b><small>About $${PRICE.idTag} plus shipping, one time.</small></span></li>
+    </ul>
+    ${on ? `<span class="btn sm" aria-disabled="true">${ico("heart")} You're on the list</span>` : `<button type="button" class="btn primary sm" id="tagWait">Tell me when I can order</button>`}
+    <p class="small muted" style="margin:0">Until then, print free QR tags above.</p>
+  </div>`;
+}
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("#tagWait")) return;
+  const b = e.target.closest("#tagWait"); b.disabled = true;
+  const ok = await guard(() => S.P.update("profiles", S.me, { tagWaitlist: now() }), "You're on the list. We'll e-mail you when engraved tags are ready.");
+  if (!ok) { b.disabled = false; return; }
+  const me = myProfile(); if (me) me.tagWaitlist = now();
+  b.outerHTML = `<span class="btn sm" aria-disabled="true">${ico("heart")} You're on the list</span>`;
+});
 routes.pet = function (id) {
   const p = petById(id);
   if (!p) { $("#view").innerHTML = `<div class="card pad">${S.loaded.pets ? "This pet profile isn't available." : "Loading…"}</div>`; return; }
@@ -875,6 +898,7 @@ routes.pet = function (id) {
       <div class="row"><button class="btn primary" id="sawPet">Alert the owner</button><button class="btn" id="sharePetBtn">${ico("share")} Share</button>${lostPost ? `<a class="btn" href="#post-${esc(lostPost.id)}">See the lost alert</a>` : ""}</div>
       ${contactBlock(pub, `I found ${p.name} (TrackMyPet)`, c.name)}
     </div>`}
+    ${mine ? orderTagCard(p) : ""}
   </div>`;
   if ($("#sharePetBtn")) $("#sharePetBtn").onclick = () => sharePet(p);
   if (mine) {
@@ -1615,7 +1639,7 @@ routes.plans = function () {
       </tbody></table>
       <p class="small" style="margin:0">Running cost per member is about $1.10/month (cloud, SMS/e-mail alerts, payment fees, support). At $${PRICE.yearly}/year the tag is paid back in year one (≈ $14 margin after a replacement reserve), and each renewal year contributes ≈ $62. The monthly plan's $${PRICE.tagMonthly} tag fee covers most of the hardware up front. That undercuts GPS trackers that charge $49–69 for the device plus $5–10/month, while the free tier keeps the whole neighbourhood network useful.</p>
     </div>
-    <div class="card pad stack-sm"><h3>Add-on for Free members</h3><p style="margin:0">Laser-engraved aluminium QR + NFC ID tag — <b>$${PRICE.idTag}</b> (costs ≈ $1.40 to make). No battery, works forever, alerts you on every scan.</p></div>
+    <div class="card pad stack-sm"><div class="row between"><h3 style="margin:0">Engraved QR tag by mail</h3><span class="tag soon-tag">Coming soon</span></div><p style="margin:0">Laser-engraved aluminium QR ID tag, pre-linked to your pet and mailed to you — <b>$${PRICE.idTag}</b> one time. No battery, works forever, alerts you on every scan. Join the list from any of your pets' pages.</p></div>
   </div>`;
   const up = (plan) => {
     if (S.P.mode === "server" && CFG.stripePaymentLink && /^https:\/\//.test(CFG.stripePaymentLink)) { location.href = CFG.stripePaymentLink + "?client_reference_id=" + encodeURIComponent(S.me) + "&plan=" + plan; return; }
@@ -2247,7 +2271,8 @@ routes.admin = async function () {
   });
   adminInvites();
   const wl = await S.P.admin.waitlist().catch(() => []);
-  $("#admW").innerHTML = wl.length ? `<p style="margin:0 0 8px"><b>${wl.length}</b> ${wl.length === 1 ? "person wants" : "people want"} Premium.</p><div class="small" style="white-space:pre-line">${wl.map((w) => esc([w.name, w.email, w.neighborhood].filter(Boolean).join(" · "))).join("\n")}</div>` : `<span class="muted">Nobody yet. People join from the "Premium: coming soon" tile.</span>`;
+  const nPrem = wl.filter((w) => w.premium !== false).length, nTag = wl.filter((w) => w.tag).length;
+  $("#admW").innerHTML = wl.length ? `<p style="margin:0 0 8px"><b>${nPrem}</b> ${nPrem === 1 ? "person wants" : "people want"} Premium · <b>${nTag}</b> want an engraved tag by mail.</p><div class="small" style="white-space:pre-line">${wl.map((w) => esc([w.name, w.email, w.neighborhood, [w.premium !== false ? "Premium" : "", w.tag ? "engraved tag" : ""].filter(Boolean).join(" + ")].filter(Boolean).join(" · "))).join("\n")}</div>` : `<span class="muted">Nobody yet. People join from the "Premium: coming soon" tile and the "Order an engraved tag" card on a pet's page.</span>`;
   $("#admF").innerHTML = fb.length ? fb.map((f) => `<div class="card pad stack-sm"><div class="small muted">${esc(f.kind)} · ${esc(f.email || "anonymous")} · ${timeAgo(f.at)} · ${esc(f.page)}</div><div style="white-space:pre-wrap">${esc(f.text)}</div></div>`).join("") : `<div class="card pad muted">No feedback yet.</div>`;
   $$("[data-adm]").forEach((b) => (b.onclick = async () => {
     const act = b.dataset.adm;
