@@ -1,7 +1,7 @@
 # Builds the iPhone app on a Mac runner and uploads it to TestFlight.
 # Run it from GitHub → Actions → "iOS TestFlight" → Run workflow.
 # Needs these repository secrets: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64, APPLE_TEAM_ID
-# The server address defaults to https://trackmypet.onrender.com; set the repository variable TMP_SERVER_URL to override it (e.g. a custom domain). Optional variable: SUPPORT_EMAIL.
+# The server address defaults to https://trackapet.app; set the repository variable TMP_SERVER_URL to override it (e.g. a different domain). Optional variable: SUPPORT_EMAIL.
 name: iOS TestFlight
 
 on:
@@ -33,7 +33,7 @@ jobs:
 
       - name: Build the app's web bundle and sync the iOS project
         env:
-          TMP_SERVER_URL: ${{ vars.TMP_SERVER_URL || 'https://trackmypet.onrender.com' }}
+          TMP_SERVER_URL: ${{ vars.TMP_SERVER_URL || 'https://trackapet.app' }}
           SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
         run: npm run ios:sync
 

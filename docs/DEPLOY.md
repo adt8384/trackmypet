@@ -31,7 +31,7 @@ python3 scripts/e2e.py http://localhost:8080 /tmp/shots   # optional browser smo
 **B. Connect it on Render**
 1. Render dashboard → your **trackmypet** service → **Environment** → **Add environment variable**: `DATABASE_URL` = the Neon string → **Save, rebuild and deploy**.
    (New setup instead? **New → Blueprint** → pick this repo; `render.yaml` asks for `DATABASE_URL`, `SUPPORT_EMAIL` and `ANTHROPIC_API_KEY`.)
-2. When it shows **Live**, open `https://trackmypet.onrender.com/api/health` and check it says `"storage":"postgres"`. (Data already in the disk file isn't copied over automatically.)
+2. When it shows **Live**, open `https://trackapet.app/api/health` and check it says `"storage":"postgres"`. (Data already in the disk file isn't copied over automatically.)
 3. On first start the server loads the illustrated **San Carlos sample neighbourhood** and a demo login (`maya.demo@example.com` / `trackmypet-demo`). Set `SEED_DEMO=0` before launch to skip it, and change `DEMO_PASSWORD`, or delete the demo posts once real users arrive.
 
 **Free vs paid:** the free web instance sleeps after 15 minutes without visitors (the next visit takes about a minute) and has no disk, so it needs `DATABASE_URL`. Starter is always on.

@@ -46,7 +46,7 @@ github.com/adt8384/trackmypet → Settings → Secrets and variables → Actions
 | Secret | `ASC_ISSUER_ID` | Issuer ID |
 | Secret | `ASC_KEY_P8_BASE64` | output of `base64 -i AuthKey_XXXXXX.p8` (Mac) or `base64 -w0 AuthKey_XXXXXX.p8` (Linux) |
 | Secret | `APPLE_TEAM_ID` | Team ID |
-| Variable (optional) | `TMP_SERVER_URL` | already defaults to `https://trackmypet.onrender.com`; set it only if you move to a custom domain |
+| Variable (optional) | `TMP_SERVER_URL` | already defaults to `https://trackapet.app`; set it only if the domain changes |
 | Variable | `SUPPORT_EMAIL` | your support address (optional) |
 
 ### 6. Build and upload

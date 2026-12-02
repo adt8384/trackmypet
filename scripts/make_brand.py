@@ -22,7 +22,7 @@ from fontTools.pens.boundsPen import BoundsPen
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 BRAND = os.path.join(ROOT, "brand"); TAGS = os.path.join(BRAND, "tags")
 os.makedirs(TAGS, exist_ok=True)
-BASE = sys.argv[1] if len(sys.argv) > 1 else "https://claude.ai/artifact/UTwLneoXwNTk42kgt3ATz3"
+BASE = sys.argv[1] if len(sys.argv) > 1 else "https://trackapet.app"
 COUNT = int(sys.argv[2]) if len(sys.argv) > 2 else 10
 BLUE, BLUE_LT, BLACK = "#1f6feb", "#6ea8ff", "#000000"
 TEAL, DEEP, YELLOW, INK, NAVY, CORAL = "#00a3b4", "#00b2c3", "#ffd21f", "#073b4c", "#073b4c", "#ff6b4a"

@@ -46,7 +46,7 @@ tag id TMP-THGY-0001
 tag key <paste the 64-character device key>
 tag show
 ```
-The settings are kept in flash, so you only do this once. `tag host <server>` changes the server, which defaults to `trackmypet.onrender.com`.
+The settings are kept in flash, so you only do this once. `tag host <server>` changes the server, which defaults to `trackapet.app`.
 
 **5. Take it outside.** The first GPS fix needs open sky and can take a few minutes. After the green flashes, your pet's position appears under **Live tags** in the app. Try **Turn on Lost Mode**: within one report the tag switches to 10-second updates.
 

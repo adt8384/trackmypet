@@ -2,7 +2,7 @@ menu "TrackMyPet tag"
 
 config TMP_SERVER_HOST
 	string "TrackMyPet server host name (no https://)"
-	default "trackmypet.onrender.com"
+	default "trackapet.app"
 
 config TMP_TAG_ID
 	string "Tag ID as activated in the app (Live tags)"

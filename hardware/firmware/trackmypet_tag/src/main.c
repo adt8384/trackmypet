@@ -13,7 +13,7 @@
  * Button: press to send a report right now.
  *
  * Settings are typed over the USB serial port and kept in flash:
- *   tag id TMP-XXXX-XXXX     tag key <64 hex chars>     tag host trackmypet.onrender.com
+ *   tag id TMP-XXXX-XXXX     tag key <64 hex chars>     tag host trackapet.app
  *   tag show                 tag send
  */
 #include <stdio.h>
@@ -128,7 +128,7 @@ static int cmd_send(const struct shell *sh, size_t argc, char **argv)
 SHELL_STATIC_SUBCMD_SET_CREATE(tag_cmds,
 	SHELL_CMD_ARG(id, NULL, "Set the tag ID shown in the app: tag id TMP-XXXX-XXXX", cmd_id, 2, 0),
 	SHELL_CMD_ARG(key, NULL, "Set the device key from the app: tag key <64 hex chars>", cmd_key, 2, 0),
-	SHELL_CMD_ARG(host, NULL, "Set the server: tag host trackmypet.onrender.com", cmd_host, 2, 0),
+	SHELL_CMD_ARG(host, NULL, "Set the server: tag host trackapet.app", cmd_host, 2, 0),
 	SHELL_CMD(show, NULL, "Show the current settings", cmd_show),
 	SHELL_CMD(send, NULL, "Send a location report now", cmd_send),
 	SHELL_SUBCMD_SET_END);
