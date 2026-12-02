@@ -192,6 +192,7 @@
         feedback: () => req("GET", "/api/feedback"),
         backup: () => req("GET", "/api/admin/backup"),
         mailTest: () => req("POST", "/api/admin/mail-test"),
+        stats: () => req("GET", "/api/admin/stats"),
         waitlist: () => req("GET", "/api/admin/waitlist"),
         tagBatch: (count, label) => req("POST", "/api/admin/tag-batch", { count, label }),
         tagBatches: () => req("GET", "/api/admin/tag-batches"),

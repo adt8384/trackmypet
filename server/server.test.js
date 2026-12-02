@@ -353,7 +353,7 @@ test("pre-printed tag batches: make IDs, first scan links, location stays privat
   const [tid, qr] = rows[0];
   assert.match(tid, /^TMP-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
   assert.match(qr, new RegExp("/t/" + tid + "$"));
-  assert.deepEqual((await call("GET", "/api/tags/" + tid + "/status")).body, { id: tid, valid: true, claimed: false, fromBatch: true, retired: false });
+  assert.deepEqual((await call("GET", "/api/tags/" + tid + "/status")).body, { id: tid, valid: true, claimed: false, mine: false, fromBatch: true, retired: false });
   const pet = (await call("POST", "/api/pets", { name: "Taco", species: "dog" }, u.token)).body.id;
   assert.equal((await call("PUT", "/api/tags/" + tid, { petId: pet, kind: "id", lastPing: { lat: 37.5, lng: -122.26, at: 1 }, history: [{ lat: 37.5, lng: -122.26 }] }, u.token)).status, 200);
   assert.equal((await call("PUT", "/api/tags/" + tid, { petId: "x" }, v.token)).status, 403, "can't take someone else's tag");
@@ -593,4 +593,33 @@ test("admin can delete every unused QR code at once; linked ones keep working", 
   assert.equal(r.status, 200); assert.ok(r.body.removed >= 5);
   const left = (await call("GET", "/api/admin/tag-batches", null, mod.token)).body;
   assert.ok(!left.some((b) => b.label === "A" || b.label === "B"));
+});
+
+test("one account can link several pre-made tags to different pets; admin stats add up", async () => {
+  const mod = await user("mod");
+  const batch = await call("POST", "/api/admin/tag-batch", { count: 2, label: "two-pets" }, mod.token);
+  const [t1, t2] = batch.text.trim().split("\n").slice(1).map((l) => l.split(",")[0]);
+  const u = await user("twopets");
+  const { body: { id: p1 } } = await call("POST", "/api/pets", { name: "Pip", species: "dog" }, u.token);
+  const { body: { id: p2 } } = await call("POST", "/api/pets", { name: "Pod", species: "cat" }, u.token);
+  for (const [t, p] of [[t1, p1], [t2, p2]]) {
+    assert.equal((await call("PUT", "/api/tags/" + t, { petId: p, kind: "id", scans: [] }, u.token)).status < 300, true);
+    await call("PATCH", "/api/pets/" + p, { tagId: t }, u.token);
+  }
+  const st = (await call("GET", `/api/tags/${t1}/status`, null, u.token)).body;
+  assert.equal(st.claimed, true); assert.equal(st.mine, true);
+  assert.equal((await call("GET", `/api/tags/${t1}/status`, null, mod.token)).body.mine, false);
+  const pets = (await call("GET", "/api/pets", null, u.token)).body.filter((p) => p.ownerId === u.uid);
+  assert.deepEqual(pets.map((p) => p.tagId).sort(), [t1, t2].sort());
+  // someone else can't take them
+  const other = await user("tagthief");
+  assert.equal((await call("PUT", "/api/tags/" + t1, { petId: "x" }, other.token)).status, 403);
+  // stats
+  assert.equal((await call("GET", "/api/admin/stats", null, u.token)).status, 403);
+  const s = (await call("GET", "/api/admin/stats", null, mod.token)).body;
+  assert.ok(s.users.total >= 3); assert.ok(s.pets.total >= 2); assert.ok(s.tags.printedClaimed >= 2);
+  const row = s.accounts.find((a) => a.email === "twopets@example.com");
+  assert.deepEqual(row.pets.map((p) => p.name).sort(), ["Pip", "Pod"]);
+  assert.equal(s.signupsByDay.length, 30);
+  assert.ok(["lost", "found", "sightings", "reunited"].every((k) => typeof s.reports[k] === "number"));
 });

@@ -286,7 +286,7 @@ function route() {
   renderRail();
   updateBell();
 }
-const STATIC_ROUTES = new Set(["found", "profile"]);
+const STATIC_ROUTES = new Set(["found", "profile", "stats"]);
 function currentRoute() { return (location.hash || "#feed").slice(1).split("-")[0]; }
 function rerender() {
   const r = currentRoute();
@@ -748,7 +748,8 @@ function qrCard(p) {
       <div class="row" style="gap:8px;flex-wrap:wrap">
         <button class="btn primary" data-qrsheet>${ico("print")} Print collar tags (PDF)</button>
         <button class="btn" data-qrpng>Download image (PNG)</button>
-        <button class="btn" data-qrsvg>For printers &amp; engravers (SVG)</button>
+        <button class="btn" data-linktag>Link a pre-made tag</button>
+        <button class="btn greyed" disabled title="Coming soon">Engraving file (SVG) · coming soon</button>
       </div>
       <p class="small muted" style="margin:0">Print the PDF on waterproof sticker paper, or laminate a tag and attach it to the collar. Scan one with your phone before using it.</p>
     </div>
@@ -761,6 +762,7 @@ function bindQrCard(p) {
   if (sheet) sheet.onclick = () => go(async () => { await S.P.download(`${name}-qr-tags.pdf`, await PrintKit.tagSheetPdf(p, url, c.showPhone ? c.phone : "")); toast("Saved: print it, cut the circles out, then laminate"); });
   if (png) png.onclick = () => go(async () => { const blob = await (await fetch(PrintKit.qrPng(url, 1200, 4))).blob(); await S.P.download(`${name}-qr.png`, blob); });
   if (svg) svg.onclick = () => go(() => S.P.download(`${name}-qr.svg`, new Blob([PrintKit.qrSvg(url, 1000, "#000", 4)], { type: "image/svg+xml" })));
+  const lt = $("[data-linktag]"); if (lt) lt.onclick = () => linkTagsForm(p.id);
 }
 
 /* ------------------------------------------------------------------ pets */
@@ -768,14 +770,15 @@ routes.pets = function () {
   if (S.P.auth && !S.me) { $("#view").innerHTML = `<div class="card empty">${speciesIcon()}<p><b>Register your pets</b><br>Create a free account to add pet profiles, print flyers and QR tags, and get alerts.</p><div class="row" style="justify-content:center"><a class="btn primary" href="#signup">Sign up</a><a class="btn" href="#login">Log in</a></div></div>`; return; }
   const mine = myPets();
   $("#view").innerHTML = `<div class="stack">
-    <div class="row between"><h1>My pets</h1><div class="row" style="gap:8px">${mine.length ? `<button class="btn" id="printQr">${ico("print")} Print QR tags</button>` : ""}<button class="btn primary" id="addPet">+ Add a pet</button></div></div>
+    <div class="row between"><h1>My pets</h1><div class="row" style="gap:8px">${mine.length ? `<button class="btn" id="printQr">${ico("print")} Print QR tags</button><button class="btn" id="linkTags">Link pre-made tags</button>` : ""}<button class="btn primary" id="addPet">+ Add a pet</button></div></div>
     ${freeTagCard()}
     ${PREMIUM_LIVE && !isPremium() ? `<p class="small muted">Free plan: up to ${FREE_PET_LIMIT} pet profiles. <a href="#plans">Premium</a> is unlimited.</p>` : ""}
-    ${mine.length ? `<div class="petgrid">${mine.map((p) => `<a class="card petcard" href="#pet-${esc(p.id)}">${photoOrPh((p.photos || [])[0], "", p.name)}<div class="meta"><div class="row between"><b>${esc(p.name)}</b><span class="tag ${p.status === "lost" ? "lost" : "home"}">${p.status === "lost" ? "Lost" : "Home"}</span></div><div class="small muted">${esc([p.breed, p.species].filter(Boolean).join(" · "))}</div>${p.tagId ? `<div class="small" style="color:var(--teal);font-weight:700">Live tag linked</div>` : ""}</div></a>`).join("")}</div>`
+    ${mine.length ? `<div class="petgrid">${mine.map((p) => `<a class="card petcard" href="#pet-${esc(p.id)}">${photoOrPh((p.photos || [])[0], "", p.name)}<div class="meta"><div class="row between"><b>${esc(p.name)}</b><span class="tag ${p.status === "lost" ? "lost" : "home"}">${p.status === "lost" ? "Lost" : "Home"}</span></div><div class="small muted">${esc([p.breed, p.species].filter(Boolean).join(" · "))}</div>${p.tagId ? `<div class="small" style="color:var(--teal);font-weight:700">${(S.tags.find((t) => t.id === p.tagId) || {}).kind === "id" ? "QR tag " + esc(p.tagId) : "Live tag linked"}</div>` : ""}</div></a>`).join("")}</div>`
       : `<div class="card empty">${speciesIcon()}<p><b>Create your pet's profile</b><br>Photos and details let neighbours and our photo matcher recognise them if they ever go missing.</p><button class="btn primary" id="addPet2">Add your first pet</button></div>`}
   </div>`;
   const add = () => { if (PREMIUM_LIVE && !isPremium() && mine.length >= FREE_PET_LIMIT) { toast(`Free plan holds ${FREE_PET_LIMIT} pets — upgrade for more`); location.hash = "#plans"; return; } petForm(); };
   $("#addPet").onclick = add; if ($("#addPet2")) $("#addPet2").onclick = add;
+  if ($("#linkTags")) $("#linkTags").onclick = () => linkTagsForm();
   bindFreeTag();
   if ($("#printQr")) $("#printQr").onclick = () => {
     if (mine.length === 1) { location.hash = "#pet-" + mine[0].id; setTimeout(() => { const q = $("#qr"); if (q) q.scrollIntoView({ behavior: "smooth", block: "center" }); }, 250); return; }
@@ -838,7 +841,7 @@ function petForm(pet) {
 /* Engraved QR tags by mail: coming soon. Owners join a waitlist so we know the demand before stocking tags. */
 function orderTagCard(pet) {
   const me = myProfile() || {}, on = !!me.tagWaitlist;
-  return `<div class="card pad stack-sm soon" id="orderTag">
+  return `<div class="card pad stack-sm soon greyed" id="orderTag" aria-disabled="true">
     <div class="row between"><h3 style="margin:0">Order an engraved tag for ${esc(pet.name)}</h3><span class="tag soon-tag">Coming soon</span></div>
     <p class="small" style="margin:0">A laser-engraved metal tag with ${esc(pet.name)}'s QR code, already linked to this profile, so it works the moment it arrives.</p>
     <ul class="perks">
@@ -846,7 +849,7 @@ function orderTagCard(pet) {
       <li>${ico("eye")}<span><b>Alerts you when scanned</b><small>Finders scan it with any phone camera; your number stays private.</small></span></li>
       <li>${ico("mail")}<span><b>Mailed to your door</b><small>About $${PRICE.idTag} plus shipping, one time.</small></span></li>
     </ul>
-    ${on ? `<span class="btn sm" aria-disabled="true">${ico("heart")} You're on the list</span>` : `<button type="button" class="btn primary sm" id="tagWait">Tell me when I can order</button>`}
+    <button type="button" class="btn sm" disabled>${on ? "You're on the list" : "Coming soon"}</button>
     <p class="small muted" style="margin:0">Until then, print free QR tags above.</p>
   </div>`;
 }
@@ -888,7 +891,7 @@ routes.pet = function (id) {
         <button class="btn ghost" id="delBtn">Delete</button>
       </div>
 
-      <div class="row between"><span class="small muted">Live location: ${p.tagId ? `<a href="#tags">tag ${esc(p.tagId)}</a>` : "no tag linked"}</span>${!p.tagId ? `<a class="btn sm" href="#tags">${isPremium() ? "Link a live tag" : "Get a live GPS tag"}</a>` : ""}</div>
+      <div class="row between"><span class="small muted">${p.tagId && (S.tags.find((t) => t.id === p.tagId) || {}).kind === "id" ? `QR tag: <a href="#tags">${esc(p.tagId)}</a> (no live location)` : `Live location: ${p.tagId ? `<a href="#tags">tag ${esc(p.tagId)}</a>` : "no tag linked"}`}</span>${!p.tagId ? `<a class="btn sm" href="#tags">${isPremium() ? "Link a live tag" : "Get a live GPS tag"}</a>` : ""}</div>
     </div>` : isGuest() ? `<div class="card pad stack">
       <h2>Found ${esc(p.name)}?</h2>
       <div class="row"><button class="btn primary" id="sawPet">I found ${esc(p.name)}</button></div>
@@ -1639,7 +1642,7 @@ routes.plans = function () {
       </tbody></table>
       <p class="small" style="margin:0">Running cost per member is about $1.10/month (cloud, SMS/e-mail alerts, payment fees, support). At $${PRICE.yearly}/year the tag is paid back in year one (≈ $14 margin after a replacement reserve), and each renewal year contributes ≈ $62. The monthly plan's $${PRICE.tagMonthly} tag fee covers most of the hardware up front. That undercuts GPS trackers that charge $49–69 for the device plus $5–10/month, while the free tier keeps the whole neighbourhood network useful.</p>
     </div>
-    <div class="card pad stack-sm"><div class="row between"><h3 style="margin:0">Engraved QR tag by mail</h3><span class="tag soon-tag">Coming soon</span></div><p style="margin:0">Laser-engraved aluminium QR ID tag, pre-linked to your pet and mailed to you — <b>$${PRICE.idTag}</b> one time. No battery, works forever, alerts you on every scan. Join the list from any of your pets' pages.</p></div>
+    <div class="card pad stack-sm greyed"><div class="row between"><h3 style="margin:0">Engraved QR tag by mail</h3><span class="tag soon-tag">Coming soon</span></div><p style="margin:0">Laser-engraved aluminium QR ID tag, pre-linked to your pet and mailed to you — <b>$${PRICE.idTag}</b> one time. No battery, works forever, alerts you on every scan. </p></div>
   </div>`;
   const up = (plan) => {
     if (S.P.mode === "server" && CFG.stripePaymentLink && /^https:\/\//.test(CFG.stripePaymentLink)) { location.href = CFG.stripePaymentLink + "?client_reference_id=" + encodeURIComponent(S.me) + "&plan=" + plan; return; }
@@ -2049,7 +2052,8 @@ function claimView(tagId, tag) {
       : pets.length ? `
         <h2 style="margin:0">Which pet wears it?</h2>
         <form id="clf" class="stack-sm">
-          <div class="petpick">${pets.map((p, i) => `<label class="pickpet"><input type="radio" name="pet" value="${esc(p.id)}" ${i === 0 ? "checked" : ""}>${photoOrPh((p.photos || [])[0], "", p.name)}<span><b>${esc(p.name)}</b>${p.tagId ? `<small>already has ${esc(p.tagId)} (will be replaced)</small>` : ""}</span></label>`).join("")}</div>
+          <div class="petpick">${pets.map((p) => `<label class="pickpet"><input type="radio" name="pet" value="${esc(p.id)}" ${p.id === (pets.find((x) => !x.tagId) || pets[0]).id ? "checked" : ""}>${photoOrPh((p.photos || [])[0], "", p.name)}<span><b>${esc(p.name)}</b>${p.tagId ? `<small>has tag ${esc(p.tagId)} — picking ${esc(p.name)} moves this new tag onto them too</small>` : `<small>no tag yet</small>`}</span></label>`).join("")}</div>
+          <p class="small muted" style="margin:0">Each pet can have its own tag: scan the next tag after this one to link it to another pet.</p>
           <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary lg">Link tag</button><button type="button" class="btn" id="clNew">It's a different pet</button></div>
         </form>`
       : `
@@ -2069,6 +2073,50 @@ function claimView(tagId, tag) {
   if ($("#clNew")) $("#clNew").onclick = () => { remember(); petForm(); };
   if ($("#clf")) $("#clf").addEventListener("submit", async (e) => { e.preventDefault(); await linkTag(id, formData(e.target).pet); });
 }
+/* Pre-made tags (printed batches, giveaways): type or paste each tag's code to link several tags to
+   different pets in one go. A pasted scan link (…/t/TMP-XXXX-XXXX) works too. */
+function normTagId(v) {
+  let s = String(v || "").trim();
+  const m = /\/t\/([A-Za-z0-9-]+)/.exec(s) || /#scan-([A-Za-z0-9-]+)/.exec(s); if (m) s = m[1];
+  s = s.toUpperCase().replace(/[\s_.]/g, "").replace(/^TMP-?/, "").replace(/-/g, "");
+  return s.length === 8 ? `TMP-${s.slice(0, 4)}-${s.slice(4)}` : s ? "TMP-" + s : "";
+}
+function linkTagsForm(onlyPetId) {
+  if (needAccount("Create a free account (or log in) to link your tags.")) return;
+  const pets = myPets().filter((p) => !onlyPetId || p.id === onlyPetId);
+  if (!pets.length) { toast("Add your pet first"); petForm(); return; }
+  openModal(onlyPetId ? `Link a tag to ${pets[0].name}` : "Link pre-made tags", `<form id="ltf" class="stack">
+    <p class="small muted" style="margin:0">Type the code printed on the back of each tag (TMP-XXXX-XXXX), or paste the link you get when you scan it. Each pet gets its own tag.</p>
+    ${pets.map((p) => `<div class="pickpet" style="align-items:center">${photoOrPh((p.photos || [])[0], "", p.name)}<span style="flex:1;min-width:0"><b>${esc(p.name)}</b>${p.tagId ? `<small>current tag ${esc(p.tagId)}</small>` : `<small>no tag yet</small>`}
+      <input class="in" name="${esc(p.id)}" placeholder="TMP-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" style="margin-top:6px"></span></div>`).join("")}
+    <p class="err" id="ltErr" hidden></p>
+    <button class="btn primary">Link tags</button></form>`, () => {
+    $("#ltf").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = (m) => { $("#ltErr").textContent = m; $("#ltErr").hidden = !m; };
+      const want = Object.entries(formData(e.target)).map(([petId, v]) => [petId, normTagId(v)]).filter(([, t]) => t);
+      if (!want.length) return err("Enter at least one tag code.");
+      const ids = want.map(([, t]) => t);
+      const bad = want.find(([, t]) => !TAG_RE.test(t)); if (bad) return err(`${bad[1]} isn't a TrackMyPet tag code. Check the back of the tag.`);
+      if (new Set(ids).size !== ids.length) return err("Each tag can only go on one pet.");
+      for (const [, t] of want) {
+        const st = S.P.tagStatus ? await S.P.tagStatus(t).catch(() => ({})) : {};
+        if (st.retired) return err(`Tag ${t} was cancelled and can't be used.`);
+        if (st.claimed && !st.mine) return err(`Tag ${t} is already registered to another account.`);
+      }
+      $("#ltf button.btn.primary").disabled = true;
+      const ok = await guard(async () => {
+        for (const [petId, t] of want) {
+          const mine = S.tags.find((x) => x.id === t && x.ownerId === S.me);
+          if (mine && mine.petId && mine.petId !== petId && petById(mine.petId)) await S.P.update("pets", mine.petId, { tagId: "" }); // moving a tag from one pet to another
+          await S.P.set("tags", t, Object.assign({ ownerId: S.me, petId, kind: "id", activatedAt: now(), lostMode: false, safeZone: { lat: DEFAULT_HOME.lat, lng: DEFAULT_HOME.lng, radius: 150 }, history: [], scans: [], lastPing: null }, mine ? { scans: mine.scans || [], history: mine.history || [] } : {}));
+          await S.P.update("pets", petId, { tagId: t });
+        }
+      }, want.length === 1 ? `Tag ${want[0][1]} linked to ${petById(want[0][0]).name}` : `${want.length} tags linked`);
+      if (ok) { closeModal(); route(); } else $("#ltf button.btn.primary").disabled = false;
+    });
+  });
+}
 async function linkTag(id, petId) {
   const pet = petById(petId); if (!pet) return;
   const old = pet.tagId && pet.tagId !== id ? pet.tagId : null;
@@ -2087,7 +2135,8 @@ routes.tagready = function (id) {
   $("#view").innerHTML = `<div class="finder"><div class="finder-top"><div class="finder-photo">${photoOrPh((pet.photos || [])[0], "", pet.name)}</div>
     <h1 class="disp">${esc(pet.name)}'s tag is ready</h1>
     <p>Tag <b>${esc(id)}</b> is linked. If anyone scans it, you get an alert and they see ${esc(pet.name)}'s photo and how to reach you.</p>
-    <div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><a class="btn primary" href="#scan-${esc(id)}">See what finders see</a><a class="btn" href="#pet-${esc(pet.id)}">${esc(pet.name)}'s profile</a></div></div></div>`;
+    <div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><a class="btn primary" href="#scan-${esc(id)}">See what finders see</a><a class="btn" href="#pet-${esc(pet.id)}">${esc(pet.name)}'s profile</a>${myPets().length > 1 ? `<button class="btn" id="linkMore">Link another tag to a different pet</button>` : ""}</div></div></div>`;
+  if ($("#linkMore")) $("#linkMore").onclick = () => linkTagsForm();
 };
 // a tag scanned before signing up / adding a pet: finish linking it as soon as there's a pet to link
 function resumeClaim() {
@@ -2202,6 +2251,41 @@ function reportForm(p) {
 }
 
 /* ------------------------------------------------------------------ admin review */
+/* Admin Stats: sign-ups, accounts and their pets, and how lost/found/sighting reports are going. */
+routes.stats = async function () {
+  if (!S.isAdmin || !S.P.admin || !S.P.admin.stats) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
+  $("#view").innerHTML = `<div class="card pad muted">Loading stats…</div>`;
+  let d; try { d = await S.P.admin.stats(); } catch (e) { $("#view").innerHTML = `<div class="card pad">Couldn't load stats: ${esc(e.message || "")}</div>`; return; }
+  if (currentRoute() !== "stats") return;
+  const tile = (n, label, sub) => `<div class="stat"><b>${n}</b><span>${esc(label)}</span>${sub ? `<small class="muted">${esc(sub)}</small>` : ""}</div>`;
+  const max = Math.max(1, ...d.signupsByDay.map((x) => x.n));
+  const bars = d.signupsByDay.map((x) => `<div class="sbar" title="${esc(x.day)}: ${x.n}"><i style="height:${Math.round((x.n / max) * 100)}%"></i></div>`).join("");
+  const sp = Object.entries(d.pets.species).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(" · ");
+  S.statsQ = S.statsQ || "";
+  const rows = (q) => d.accounts.filter((a) => !q || norm([a.name, a.email, a.neighborhood, a.zip, a.pets.map((p) => p.name).join(" ")].join(" ")).includes(norm(q))).map((a) => `<tr>
+      <td><b>${esc(a.name || "—")}</b>${a.admin ? ` <span class="tag general">admin</span>` : ""}<div class="small muted">${esc(a.email)}</div></td>
+      <td class="small">${esc([a.neighborhood, a.zip].filter(Boolean).join(" "))}</td>
+      <td class="small">${a.pets.length ? a.pets.map((p) => `<a href="#pet-${esc(p.id)}">${esc(p.name || "Unnamed")}</a> <span class="muted">${esc([p.species, p.breed].filter(Boolean).join(", "))}</span>${p.status === "lost" ? ` <span class="tag lost">lost</span>` : ""}${p.tag ? ` <span class="muted">· ${esc(p.tag)}</span>` : ""}`).join("<br>") : `<span class="muted">no pets</span>`}</td>
+      <td class="small">${a.posts}</td>
+      <td class="small">${new Date(a.joined).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}<div class="muted">${esc(a.via)}${a.confirmed ? "" : " · e-mail not confirmed"}</div></td></tr>`).join("") || `<tr><td colspan="5" class="muted">No matching accounts.</td></tr>`;
+  $("#view").innerHTML = `<div class="stack-lg">
+    <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Stats</h1><p class="muted" style="margin:0">Updated ${new Date(d.at).toLocaleString()}</p></div><div class="row" style="gap:8px"><a class="btn" href="#admin">Admin tools</a><button class="btn" id="stRefresh">Refresh</button></div></div>
+    <h2>People</h2>
+    <div class="statgrid">${tile(d.users.total, "accounts", `${d.users.confirmed} confirmed e-mail`)}${tile(d.users.last7, "new this week")}${tile(d.users.last30, "new in 30 days")}${tile(d.users.premiumWaitlist, "want Premium")}${tile(d.users.tagWaitlist, "want an engraved tag")}</div>
+    <div class="card pad stack-sm"><div class="row between"><b>Sign-ups, last 30 days</b><span class="small muted">${d.signupsByDay[0].day} → ${d.signupsByDay[d.signupsByDay.length - 1].day}</span></div><div class="sbars">${bars}</div></div>
+    <h2>Pets</h2>
+    <div class="statgrid">${tile(d.pets.total, "pets registered", sp)}${tile(d.pets.lostNow, "lost right now")}${tile(d.pets.withPhoto, "with a photo")}${tile(d.pets.withTag, "with a QR or Live tag")}</div>
+    <h2>Lost &amp; found</h2>
+    <div class="statgrid">${tile(d.reports.reunited, "reunions", "posts marked home safe")}${tile(d.reports.lost, "lost reports", `${d.reports.openLost} still open`)}${tile(d.reports.found, "found reports", `${d.reports.openFound} still open · ${d.reports.foundNoAccount} without an account`)}${tile(d.reports.sightings, "sightings")}${tile(d.tags.scans, "tag scans")}${tile(d.reports.hidden, "hidden after reports")}</div>
+    <h2>QR tags</h2>
+    <div class="statgrid">${tile(d.tags.linked, "tags linked to pets")}${tile(d.tags.printedClaimed, "pre-printed tags claimed")}${tile(d.tags.printedUnused, "pre-printed tags unused")}</div>
+    <div class="row between" style="flex-wrap:wrap;gap:10px"><h2 style="margin:0">Accounts (${d.accounts.length})</h2><input class="in" id="stQ" placeholder="Search name, e-mail, area or pet" value="${esc(S.statsQ)}" style="max-width:320px"></div>
+    <div class="card" style="overflow-x:auto"><table class="stattable"><thead><tr><th>Name</th><th>Area</th><th>Pets</th><th>Posts</th><th>Joined</th></tr></thead><tbody id="stRows">${rows(S.statsQ)}</tbody></table></div>
+    <p class="small muted">${d.reports.sample ? `${d.reports.sample} sample posts are included in the counts. ` : ""}E-mail addresses are only shown to admins.</p>
+  </div>`;
+  $("#stRefresh").onclick = () => routes.stats();
+  $("#stQ").addEventListener("input", (e) => { S.statsQ = e.target.value; $("#stRows").innerHTML = rows(S.statsQ); });
+};
 routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
   $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Admin</h1><p class="muted" style="margin:0">Pre-printed QR tags, reported posts, the Premium waitlist and tester feedback.</p></div><div class="row" style="gap:8px"><button class="btn sm" id="admMail">Send test e-mail</button><button class="btn sm" id="admBackup">Download backup</button></div></div><div id="admMailOut"></div><h2>Pre-printed QR tags</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make a batch of new tag IDs, then download it as a <b>print sheet (PDF)</b> to print yourself (actual size: 2-inch circles for punching and laminating, or 30 mm circles for stickers), as <b>QR images (SVG)</b> for a print shop or engraver, or as a <b>spreadsheet</b> for printers who make the QR codes themselves. Whoever scans a new tag first is asked to link it to their pet.</p>
@@ -2350,6 +2434,7 @@ async function boot() {
   S.me = info.userId; S.canWrite = info.canWrite; S.platformName = info.platformName || ""; S.demoLogin = info.demoLogin || ""; S.email = info.email || ""; S.persistent = info.persistent !== false;
   if (S.P.auth && S.P.auth.me && S.email) { try { const m = await S.P.auth.me(); S.verified = !!m.verified; S.isAdmin = !!m.admin; S.mailOn = !!m.mail; } catch (e) { /* offline */ } }
   const navAdmin = $("#navAdmin"); if (navAdmin) navAdmin.hidden = !S.isAdmin;
+  const navStats = $("#navStats"); if (navStats) navStats.hidden = !S.isAdmin;
   syncPush();
   const navTest = $("#navTest"), navFb = $("#navFb"); if (S.P.mode !== "server") { if (navTest) navTest.hidden = true; if (navFb) navFb.hidden = true; }
   if (S.P.mode === "server" && !(window.Native && Native.is) && "serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js").catch(() => {}); }

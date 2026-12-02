@@ -428,3 +428,18 @@ div.poster-photo{display:grid;place-items:center}
 .pickbtns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:8px}
 .pickbtns .btn{gap:6px}
 @media (hover:none){.desk-only{display:none}}
+/* coming-soon features shown greyed out */
+.greyed{filter:grayscale(1);opacity:.6}
+.card.greyed{background:#f3f4f6}
+.btn.greyed,.btn[disabled].greyed{cursor:not-allowed}
+/* admin stats */
+.statgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.statgrid .stat{background:var(--card,#fff);border:1px solid var(--line,#e3e8ef);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
+.statgrid .stat b{font-size:2rem;line-height:1.1;font-family:var(--display,inherit)}
+.statgrid .stat small{font-size:.78rem}
+.sbars{display:flex;align-items:flex-end;gap:3px;height:90px}
+.sbar{flex:1;height:100%;display:flex;align-items:flex-end;background:#f1f5fb;border-radius:4px}
+.sbar i{display:block;width:100%;background:var(--blue,#1f6feb);border-radius:4px;min-height:2px}
+.stattable{width:100%;border-collapse:collapse;font-size:.92rem}
+.stattable th{text-align:left;font-weight:700;padding:10px 12px;border-bottom:1px solid var(--line,#e3e8ef);white-space:nowrap}
+.stattable td{padding:10px 12px;border-bottom:1px solid var(--line,#e3e8ef);vertical-align:top}

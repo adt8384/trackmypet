@@ -569,6 +569,33 @@ function deliver(n) {
 const SCAM_WORDS = /\b(gift ?cards?|venmo|zelle|cash ?app|paypal|wire|western union|moneygram|bitcoin|crypto|deposit|send (me )?(the )?money|pay (me|first|upfront)|verification code|6.digit code|shipping fee|transport fee)\b/i;
 /* Someone without an account reported a found pet. Owners' messages reach them by e-mail/text;
    their contact details are never shown to anyone. */
+/* Numbers for the admin Stats page: people, pets, and how lost/found reports are going. */
+function adminStats() {
+  const DAY = 86400e3, t = Date.now();
+  const accts = Object.entries(db.accounts).map(([email, a]) => ({ email, a, p: db.profiles[a.uid] || {} }));
+  const pets = Object.values(db.pets), posts = Object.values(db.posts);
+  const count = (arr, f) => arr.filter(f).length;
+  const sightings = posts.reduce((n, p) => n + (p.comments || []).filter((c) => c.kind === "sighting").length, 0) + count(posts, (p) => p.type === "sighting");
+  const species = {}; pets.forEach((p) => { const k = String(p.species || "other").toLowerCase(); species[k] = (species[k] || 0) + 1; });
+  const days = []; for (let i = 29; i >= 0; i--) { const start = new Date(t - i * DAY); start.setHours(0, 0, 0, 0); days.push({ day: start.toISOString().slice(0, 10), from: +start, n: 0 }); }
+  accts.forEach(({ a }) => { const d = days.find((x, i) => a.createdAt >= x.from && (!days[i + 1] || a.createdAt < days[i + 1].from)); if (d) d.n++; });
+  const petsBy = {}; pets.forEach((p) => (petsBy[p.ownerId] = petsBy[p.ownerId] || []).push({ id: p.id, name: p.name || "", species: p.species || "", breed: p.breed || "", status: p.status || "home", tag: p.tagId || "" }));
+  const postsBy = {}; posts.forEach((p) => { postsBy[p.authorId] = (postsBy[p.authorId] || 0) + 1; });
+  const scans = Object.values(db.tags).reduce((n, x) => n + ((x.scans || []).length), 0);
+  return {
+    at: t,
+    users: { total: accts.length, confirmed: count(accts, (x) => x.a.verified), last7: count(accts, (x) => t - (x.a.createdAt || 0) < 7 * DAY), last30: count(accts, (x) => t - (x.a.createdAt || 0) < 30 * DAY),
+      google: count(accts, (x) => x.a.googleSub), apple: count(accts, (x) => x.a.appleSub), premiumWaitlist: count(accts, (x) => x.p.premiumWaitlist), tagWaitlist: count(accts, (x) => x.p.tagWaitlist) },
+    signupsByDay: days.map(({ day, n }) => ({ day, n })),
+    pets: { total: pets.length, lostNow: count(pets, (p) => p.status === "lost"), withPhoto: count(pets, (p) => (p.photos || []).length), withTag: count(pets, (p) => p.tagId), species },
+    reports: { lost: count(posts, (p) => p.type === "lost"), found: count(posts, (p) => p.type === "found"), foundNoAccount: count(posts, (p) => p.type === "found" && p.guest), sightings,
+      reunited: count(posts, (p) => p.status === "reunited"), openLost: count(posts, (p) => p.type === "lost" && p.status !== "reunited"), openFound: count(posts, (p) => p.type === "found" && p.status !== "reunited"),
+      other: count(posts, (p) => !["lost", "found", "sighting"].includes(p.type)), hidden: count(posts, (p) => p.hidden), sample: count(posts, (p) => p.sample) },
+    tags: { linked: Object.keys(db.tags).length, scans, printedUnused: count(Object.entries(db.tagstock), ([k, x]) => !x.retired && !db.tags[k]), printedClaimed: count(Object.keys(db.tagstock), (k) => db.tags[k]) },
+    accounts: accts.map(({ email, a, p }) => ({ uid: a.uid, name: p.displayName || "", email, neighborhood: p.neighborhood || "", zip: p.zip || "", joined: a.createdAt || 0, confirmed: !!a.verified,
+      via: a.googleSub ? "Google" : a.appleSub ? "Apple" : "e-mail", admin: isAdmin(a.uid), pets: petsBy[a.uid] || [], posts: postsBy[a.uid] || 0 })).sort((x, y) => y.joined - x.joined),
+  };
+}
 function pruneGuestFinders() {
   let n = 0;
   for (const [k, g] of Object.entries(db.guestfinders)) if (Date.now() - (g.at || 0) > 90 * 86400e3) { delete db.guestfinders[k]; n++; }
@@ -953,7 +980,7 @@ async function api(req, res, parts, url) {
   if (coll === "tags" && sub === "status" && req.method === "GET") {
     const tid = String(id || "").toUpperCase();
     const ok = TAG_ID.test(tid);
-    return send(res, 200, { id: tid, valid: ok, claimed: !!db.tags[tid], fromBatch: !!db.tagstock[tid], retired: !!(db.tagstock[tid] && db.tagstock[tid].retired && !db.tags[tid]) });
+    return send(res, 200, { id: tid, valid: ok, claimed: !!db.tags[tid], mine: !!(uid && db.tags[tid] && db.tags[tid].ownerId === uid), fromBatch: !!db.tagstock[tid], retired: !!(db.tagstock[tid] && db.tagstock[tid].retired && !db.tags[tid]) });
   }
   if (coll === "tags" && sub === "key" && req.method === "GET") {
     const tag = db.tags[id];
@@ -1023,6 +1050,10 @@ async function api(req, res, parts, url) {
         tagActivated: !!(x.tagId && db.tags[x.tagId]), usedAt: x.usedAt || null,
         name: who ? who.displayName || "" : "", email: x.usedBy ? (accountByUid(x.usedBy) || [""])[0] : "", neighborhood: who ? who.neighborhood || "" : "" };
     }).sort((a, b) => b.at - a.at));
+  }
+  if (coll === "admin" && id === "stats" && req.method === "GET") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    return send(res, 200, adminStats());
   }
   if (coll === "admin" && id === "waitlist" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
