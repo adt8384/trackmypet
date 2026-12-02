@@ -141,6 +141,48 @@ function checkPassword(acct, pw) {
   const h = crypto.scryptSync(String(pw), acct.salt, 64);
   return crypto.timingSafeEqual(h, Buffer.from(acct.hash, "hex"));
 }
+/* ------------------------------------------------------------- Sign in with Google / Apple
+   The browser gets a signed ID token from Google or Apple; we check its signature against the
+   provider's published keys, that it was made for our app (aud), by them (iss), and hasn't expired. */
+const OAUTH = {
+  google: { jwks: "https://www.googleapis.com/oauth2/v3/certs", iss: ["accounts.google.com", "https://accounts.google.com"], aud: () => [env.GOOGLE_CLIENT_ID] },
+  apple: { jwks: "https://appleid.apple.com/auth/keys", iss: ["https://appleid.apple.com"], aud: () => [env.APPLE_CLIENT_ID, env.APPLE_BUNDLE_ID] },
+};
+const jwksCache = new Map(); // url -> { at, keys }
+async function jwksKeys(url, refresh) {
+  const c = jwksCache.get(url);
+  if (c && !refresh && Date.now() - c.at < 6 * 3600e3) return c.keys;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("couldn't load sign-in keys");
+  const keys = (await r.json()).keys || [];
+  jwksCache.set(url, { at: Date.now(), keys });
+  return keys;
+}
+const b64json = (s) => JSON.parse(Buffer.from(s, "base64url").toString("utf8"));
+async function verifyIdToken(provider, token) {
+  const cfg = OAUTH[provider];
+  const aud = cfg ? cfg.aud().filter(Boolean) : [];
+  if (!aud.length) throw Object.assign(new Error(`Sign in with ${provider} isn't set up yet.`), { status: 400 });
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3) throw new Error("bad token");
+  const head = b64json(parts[0]), claims = b64json(parts[1]);
+  if (head.alg !== "RS256") throw new Error("bad token");
+  let jwk = (await jwksKeys(cfg.jwks)).find((k) => k.kid === head.kid);
+  if (!jwk) jwk = (await jwksKeys(cfg.jwks, true)).find((k) => k.kid === head.kid); // keys rotate
+  if (!jwk) throw new Error("bad token");
+  const ok = crypto.verify("RSA-SHA256", Buffer.from(parts[0] + "." + parts[1]), crypto.createPublicKey({ key: jwk, format: "jwk" }), Buffer.from(parts[2], "base64url"));
+  if (!ok) throw new Error("bad token");
+  const now = Date.now() / 1000;
+  if (!cfg.iss.includes(claims.iss)) throw new Error("bad token");
+  const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!auds.some((a) => aud.includes(a))) throw new Error("bad token");
+  if (!(claims.exp > now - 300) || (claims.iat && claims.iat > now + 300)) throw new Error("token expired");
+  const email = normEmail(claims.email);
+  const emailVerified = claims.email_verified === true || claims.email_verified === "true";
+  if (!email || !emailVerified) throw Object.assign(new Error(`Your ${provider === "google" ? "Google" : "Apple"} account has no confirmed e-mail address.`), { status: 400 });
+  return { sub: String(claims.sub), email, name: String(claims.name || "").trim().slice(0, 60) };
+}
+
 const SESSION_DAYS = 90;
 function newSession(uid) {
   const token = crypto.randomBytes(32).toString("base64url");
@@ -730,6 +772,42 @@ async function api(req, res, parts, url) {
       if (a && !a[1].verified) sendVerify(a[0]).catch((e) => log("verify mail", e.message));
       return send(res, 200, { ok: true, mail: mailReady() });
     }
+    if (id === "oauth") {
+      const provider = String(b.provider || "");
+      if (!OAUTH[provider]) return send(res, 400, { error: "Unknown sign-in provider." });
+      let who;
+      try { who = await verifyIdToken(provider, b.idToken); }
+      catch (e) { log("oauth", provider, e.message); return send(res, e.status || 401, { error: e.status ? e.message : "That sign-in didn't work — try again." }); }
+      const field = provider + "Sub";
+      let entry = Object.entries(db.accounts).find(([, a]) => a[field] === who.sub);
+      let isNew = false;
+      if (!entry && db.accounts[who.email]) {
+        const a = db.accounts[who.email];
+        // An unconfirmed password account with this address may not belong to this person: whoever made it loses the password.
+        if (!a.verified) Object.assign(a, hashPassword(crypto.randomBytes(24).toString("hex")));
+        a.verified = true;
+        entry = [who.email, a];
+      }
+      if (!entry) {
+        isNew = true;
+        let newUid = newId();
+        const claim = String(b.claimId || "");
+        if (/^u_[a-z0-9]{6,}$/.test(claim) && !accountByUid(claim)) newUid = claim;
+        db.accounts[who.email] = Object.assign({ uid: newUid, createdAt: Date.now(), verified: true }, hashPassword(crypto.randomBytes(24).toString("hex")));
+        const prev = db.profiles[newUid] || {};
+        const name = (who.name || String(b.name || "").trim() || who.email.split("@")[0]).slice(0, 60);
+        db.profiles[newUid] = Object.assign({ plan: "free", createdAt: Date.now(), alertsSeenAt: Date.now() }, prev, {
+          displayName: prev.displayName || name, email: who.email, phone: prev.phone || "", neighborhood: prev.neighborhood || "", zip: prev.zip || "",
+        });
+        entry = [who.email, db.accounts[who.email]];
+      }
+      const [acctEmail, acct] = entry;
+      acct[field] = who.sub;
+      const invite = isNew && b.invite ? redeemInvite(b.invite, acct.uid) : null;
+      const token = newSession(acct.uid); save();
+      const prof = db.profiles[acct.uid] || {};
+      return send(res, isNew ? 201 : 200, { token, uid: acct.uid, email: acctEmail, isNew, needsProfile: !prof.neighborhood, invite });
+    }
     if (id === "login") {
       const acct = db.accounts[email];
       if (!acct || !checkPassword(acct, pw)) return send(res, 401, { error: "Wrong e-mail or password." });
@@ -1101,7 +1179,7 @@ function invitePage(req, res, code) {
 const staticCache = new Map();
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
-    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "", premiumLive: env.PREMIUM_LIVE === "1", vapidKey: (vapid() || {}).publicKey || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
+    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "", premiumLive: env.PREMIUM_LIVE === "1", googleClientId: env.GOOGLE_CLIENT_ID || "", appleClientId: env.APPLE_CLIENT_ID || "", vapidKey: (vapid() || {}).publicKey || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
   }
   let file = path.normalize(path.join(ROOT, decodeURIComponent(pathname === "/" ? "/index.html" : pathname)));
   if (!file.startsWith(ROOT)) return send(res, 403, "forbidden");
@@ -1160,4 +1238,4 @@ if (require.main === module) {
   const stop = () => flushNow().catch(() => {}).finally(() => process.exit(0));
   process.on("SIGTERM", stop); process.on("SIGINT", stop);
 }
-module.exports = { server, ready, flushNow, get db() { return db; }, tagPing, writeBackup, geocodeMissing, BACKUP_DIR };
+module.exports = { server, ready, flushNow, get db() { return db; }, tagPing, writeBackup, geocodeMissing, BACKUP_DIR, jwksCache };

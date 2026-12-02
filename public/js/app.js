@@ -1652,7 +1652,7 @@ async function deleteAccount() {
   if (ok) { try { localStorage.removeItem("tmp_uid"); localStorage.removeItem("tmp_token"); sessionStorage.clear(); } catch (e) { /* ignore */ } setTimeout(() => location.replace(location.href.split("#")[0] + "#feed"), 600); if (S.P.mode === "server") setTimeout(() => location.reload(), 900); }
 }
 function onboarding() {
-  if (S.P.auth) return; // server mode: sign-up collects the profile
+  if (S.P.auth) return finishProfile(); // server mode: sign-up collects the profile (Google/Apple sign-ups add it here)
   if (myProfile() || !S.canWrite || !S.loaded.profiles) return;
   let skip = false; try { skip = sessionStorage.getItem("tmp_onb") === "1"; } catch (e) { /* ignore */ }
   if (skip || !$("#modal").hidden) return;
@@ -1663,12 +1663,76 @@ function onboarding() {
 }
 
 /* ------------------------------------------------------------------ accounts (server mode) */
+// Google / Apple sign-in buttons appear only when their client IDs are set on the server.
+const socialOn = () => !!(S.P.auth && S.P.auth.oauth && !CFG.native && (CFG.googleClientId || CFG.appleClientId));
+const scriptP = {};
+function loadScript(src) {
+  return scriptP[src] || (scriptP[src] = new Promise((res, rej) => {
+    const s = document.createElement("script"); s.src = src; s.async = true; s.onload = res;
+    s.onerror = () => { delete scriptP[src]; rej(new Error("Couldn't reach the sign-in service — check your connection.")); };
+    document.head.appendChild(s);
+  }));
+}
+const APPLE_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M16.37 12.73c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.71-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.53 2.66-.39 6.6 1.1 8.76.73 1.06 1.6 2.24 2.73 2.2 1.1-.04 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.84-1.22 1.18-2.41 1.2-2.47-.03-.01-2.3-.88-2.32-3.5zM14.2 6.27c.6-.73 1.01-1.75.9-2.77-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.68-.92 2.67.97.08 1.96-.49 2.56-1.21z"/></svg>`;
+function socialHtml(mode) {
+  if (!socialOn()) return "";
+  return `<div class="stack-sm social">
+    ${CFG.googleClientId ? `<div id="gBtn" class="gbtn"><button type="button" class="btn social-btn" disabled>Loading Google…</button></div>` : ""}
+    ${CFG.appleClientId ? `<button type="button" class="btn social-btn apple" id="aBtn">${APPLE_SVG}<span>${mode === "login" ? "Sign in" : "Continue"} with Apple</span></button>` : ""}
+    <p class="err" id="socErr" hidden></p>
+  </div><div class="ordiv"><span>or with e-mail</span></div>`;
+}
+async function socialDone(provider, idToken, extra) {
+  const r = await S.P.auth.oauth(provider, idToken, Object.assign({ invite: joinCode() || undefined }, extra || {}));
+  let after = ""; try { after = sessionStorage.getItem("tmp_after") || ""; sessionStorage.removeItem("tmp_after"); sessionStorage.removeItem("tmp_invite"); } catch (e) { /* ignore */ }
+  location.hash = after || (r.isNew ? "#pets" : "#feed");
+  location.reload();
+}
+function bindSocial(root, mode) {
+  if (!socialOn()) return;
+  const fail = (e) => { const el = $("#socErr", root); if (el) { el.textContent = (e && e.message) || "That sign-in didn't work — try again."; el.hidden = false; } };
+  if (CFG.googleClientId) {
+    loadScript("https://accounts.google.com/gsi/client").then(() => {
+      const box = $("#gBtn", root); if (!box || !window.google || !google.accounts) return;
+      google.accounts.id.initialize({ client_id: CFG.googleClientId, ux_mode: "popup", callback: (resp) => socialDone("google", resp.credential).catch(fail) });
+      box.innerHTML = "";
+      google.accounts.id.renderButton(box, { theme: "outline", size: "large", shape: "pill", text: mode === "login" ? "signin_with" : "continue_with", width: Math.min(360, (box.clientWidth || 320)) });
+    }).catch(fail);
+  }
+  const ab = $("#aBtn", root);
+  if (ab) ab.onclick = async () => {
+    ab.disabled = true;
+    try {
+      await loadScript("https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js");
+      AppleID.auth.init({ clientId: CFG.appleClientId, scope: "name email", redirectURI: (CFG.publicUrl || location.origin).replace(/\/$/, "") + "/", usePopup: true });
+      const r = await AppleID.auth.signIn();
+      const n = (r.user && r.user.name) || {}; // Apple sends the name only the first time
+      await socialDone("apple", r.authorization.id_token, { name: [n.firstName, n.lastName].filter(Boolean).join(" ") });
+    } catch (e) {
+      if (!(e && /popup_closed|user_cancelled/i.test(e.error || e.message || ""))) fail(e && e.error ? new Error("Apple sign-in didn't finish — try again.") : e);
+    }
+    ab.disabled = false;
+  };
+}
+// New Google/Apple accounts have no neighbourhood yet: ask once, right after signing in.
+function finishProfile() {
+  if (!S.me || !S.loaded.profiles || !$("#modal").hidden) return;
+  const p = myProfile();
+  if (!p || p.neighborhood) return;
+  let skip = false; try { skip = sessionStorage.getItem("tmp_finish") === "1"; } catch (e) { /* ignore */ }
+  if (skip) return;
+  try { sessionStorage.setItem("tmp_finish", "1"); } catch (e) { /* ignore */ }
+  openModal("One last step", `<p style="margin-top:0">Tell us your neighbourhood so you see lost &amp; found alerts near you, and how people can reach you about your pets.</p>${profileFormHtml(p)}`, () => {
+    $("#prf").addEventListener("submit", async (e) => { e.preventDefault(); if (await guard(() => saveProfile(formData(e.target)), "You're all set")) closeModal(); });
+  });
+}
 function openAuth(mode, note) {
   if (!S.P.auth) return;
   const demo = S.demoLogin;
   openModal(mode === "login" ? "Log in" : "Create your account", `<div class="stack">
     <div class="authtabs" role="tablist"><button type="button" class="${mode === "login" ? "on" : ""}" data-m="login">Log in</button><button type="button" class="${mode !== "login" ? "on" : ""}" data-m="signup">Sign up</button></div>
     ${note ? `<div class="banner info small">${esc(note)}</div>` : ""}
+    ${socialHtml(mode)}
     <form id="authf" class="stack" autocomplete="on">
       ${mode === "login" ? `
       <div class="field"><label class="lbl" for="au1">E-mail</label><input class="in" id="au1" name="email" type="email" autocomplete="email" required></div>
@@ -1689,6 +1753,7 @@ function openAuth(mode, note) {
     <p class="small muted" style="margin:0">By continuing you agree to how we handle data in our <a href="privacy.html" target="_blank" rel="noopener">privacy policy</a>.</p>
   </div>`, (root) => {
     $$("[data-m]", root).forEach((b) => (b.onclick = () => openAuth(b.dataset.m, note)));
+    bindSocial(root, mode);
     if ($("#authForgot")) $("#authForgot").onclick = () => openForgot($("#au1").value);
     $("#authf").addEventListener("submit", async (e) => {
       e.preventDefault();

@@ -484,3 +484,49 @@ test("admin test e-mail reports the sender, and MAIL_FROM works with or without 
     assert.equal((await call("POST", "/api/admin/mail-test", null, (await user("notadmin")).token)).status, 403);
   } finally { global.fetch = realFetch; delete process.env.RESEND_API_KEY; if (before === undefined) delete process.env.MAIL_FROM; else process.env.MAIL_FROM = before; }
 });
+
+test("sign in with Google/Apple: verified tokens create or link accounts; bad tokens are refused", async () => {
+  const crypto = require("node:crypto");
+  const srv = require("./server.js");
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = Object.assign(publicKey.export({ format: "jwk" }), { kid: "k1", alg: "RS256", use: "sig" });
+  srv.jwksCache.set("https://www.googleapis.com/oauth2/v3/certs", { at: Date.now(), keys: [jwk] });
+  srv.jwksCache.set("https://appleid.apple.com/auth/keys", { at: Date.now(), keys: [jwk] });
+  process.env.GOOGLE_CLIENT_ID = "gid.apps.googleusercontent.com"; process.env.APPLE_CLIENT_ID = "app.trackapet.web";
+  const sign = (claims, key = privateKey) => {
+    const h = Buffer.from(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" })).toString("base64url");
+    const p = Buffer.from(JSON.stringify(Object.assign({ iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 }, claims))).toString("base64url");
+    return `${h}.${p}.${crypto.sign("RSA-SHA256", Buffer.from(h + "." + p), key).toString("base64url")}`;
+  };
+  let ipn = 0;
+  const oc = (body) => call("POST", "/api/auth/oauth", body, null, { "X-Forwarded-For": "10.77.0." + (++ipn) });
+  const oc2 = (p, body) => call("POST", p, body, null, { "X-Forwarded-For": "10.77.0." + (++ipn) });
+  const g = { iss: "https://accounts.google.com", aud: "gid.apps.googleusercontent.com", sub: "g-123", email: "Gwen@Example.com", email_verified: true, name: "Gwen G" };
+  try {
+    // new account
+    let r = await oc({ provider: "google", idToken: sign(g) });
+    assert.equal(r.status, 201); assert.equal(r.body.isNew, true); assert.equal(r.body.needsProfile, true);
+    const uid = r.body.uid, db = srv.db;
+    assert.equal(db.accounts["gwen@example.com"].verified, true);
+    assert.equal(db.profiles[uid].displayName, "Gwen G");
+    // same person again -> same account
+    r = await oc({ provider: "google", idToken: sign(g) });
+    assert.equal(r.status, 200); assert.equal(r.body.uid, uid); assert.equal(r.body.isNew, false);
+    // wrong audience, wrong issuer, expired, forged signature, unverified e-mail
+    assert.equal((await oc({ provider: "google", idToken: sign(Object.assign({}, g, { aud: "someone-else" })) })).status, 401);
+    assert.equal((await oc({ provider: "google", idToken: sign(Object.assign({}, g, { iss: "https://evil.example" })) })).status, 401);
+    assert.equal((await oc({ provider: "google", idToken: sign(Object.assign({}, g, { exp: 1000 })) })).status, 401);
+    const other = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+    assert.equal((await oc({ provider: "google", idToken: sign(g, other) })).status, 401);
+    assert.equal((await oc({ provider: "google", idToken: sign(Object.assign({}, g, { sub: "g-9", email: "x9@example.com", email_verified: false })) })).status, 400);
+    // Apple links to an existing password account with the same e-mail; an unconfirmed one loses its password
+    const pw = await oc2("/api/auth/signup", { email: "pat@example.com", password: "password123", displayName: "Pat", neighborhood: "San Carlos", zip: "94070" });
+    r = await oc({ provider: "apple", idToken: sign({ iss: "https://appleid.apple.com", aud: "app.trackapet.web", sub: "a-1", email: "pat@example.com", email_verified: "true" }) });
+    assert.equal(r.status, 200); assert.equal(r.body.uid, pw.body.uid); assert.equal(r.body.needsProfile, false);
+    assert.equal((await oc2("/api/auth/login", { email: "pat@example.com", password: "password123" })).status, 401);
+    // not configured -> clear message
+    delete process.env.APPLE_CLIENT_ID;
+    r = await oc({ provider: "apple", idToken: sign({ iss: "https://appleid.apple.com", aud: "x", sub: "a-2", email: "q@example.com", email_verified: true }) });
+    assert.equal(r.status, 400); assert.match(r.body.error, /isn't set up/);
+  } finally { delete process.env.GOOGLE_CLIENT_ID; delete process.env.APPLE_CLIENT_ID; }
+});

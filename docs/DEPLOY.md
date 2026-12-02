@@ -145,3 +145,17 @@ What keeps it cheap:
 
 The limit to watch is memory: all records (with photos) live in memory, ~0.3 MB per pet including overhead,
 so plan to move photos to object storage (Cloudflare R2 / S3) or upgrade the instance past ~1,000 pets.
+
+## Sign in with Google / Apple
+
+The buttons appear automatically once their IDs are set on Render (Environment). Leave either unset to hide it.
+
+**Google (free)** — console.cloud.google.com → create a project → *APIs & Services → OAuth consent screen* (External, app name TrackMyPet, support e-mail, logo optional) → *Credentials → Create credentials → OAuth client ID* → type **Web application** → Authorized JavaScript origins: `https://trackapet.app` and `https://www.trackapet.app` (no redirect URIs needed) → copy the Client ID into `GOOGLE_CLIENT_ID`.
+
+**Apple (needs the $99/yr Apple Developer Program)** — developer.apple.com → Certificates, IDs & Profiles:
+1. *Identifiers → App IDs*: an App ID (e.g. `app.trackapet`) with **Sign in with Apple** ticked.
+2. *Identifiers → Services IDs*: create one (e.g. `app.trackapet.web`), tick **Sign in with Apple → Configure**: primary App ID = the one above, Domains `trackapet.app`, Return URL `https://trackapet.app/`.
+3. Put the Services ID in `APPLE_CLIENT_ID`.
+4. So mail reaches people who use *Hide My Email*: *Services → Sign in with Apple for Email Communication* → add `trackapet.app` and `alerts@trackapet.app`.
+
+Accounts are matched by e-mail: someone who signed up with a password and later taps Google/Apple with the same address lands in the same account.

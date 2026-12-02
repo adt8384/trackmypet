@@ -167,6 +167,12 @@
           try { localStorage.removeItem("tmp_uid"); } catch (e) { /* ignore */ }
           return r;
         },
+        async oauth(provider, idToken, extra) {
+          let claimId = ""; try { claimId = localStorage.getItem("tmp_uid") || ""; } catch (e) { /* ignore */ }
+          const r = await req("POST", "/api/auth/oauth", Object.assign({ provider, idToken, claimId }, extra || {})); setToken(r.token);
+          try { localStorage.removeItem("tmp_uid"); } catch (e) { /* ignore */ }
+          return r;
+        },
         async logout() { try { await req("POST", "/api/auth/logout"); } catch (e) { /* ignore */ } setToken(""); },
         me: () => req("GET", "/api/auth/me"),
         forgot: (email) => req("POST", "/api/auth/forgot", { email }),
