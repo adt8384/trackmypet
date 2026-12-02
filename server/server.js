@@ -329,6 +329,15 @@ async function geocodeMissing() {
 }
 
 /* ----------------------------------------------------------------- messaging */
+/* MAIL_FROM may be a bare address (alerts@example.com) or a full one (TrackMyPet <alerts@example.com>). */
+function mailFrom() {
+  const f = String(env.MAIL_FROM || "").trim().replace(/^["']|["']$/g, "");
+  if (!f) return { full: "TrackMyPet <onboarding@resend.dev>", email: "onboarding@resend.dev" };
+  const m = /^(.*?)<\s*([^<>\s]+@[^<>\s]+)\s*>$/.exec(f);
+  if (m) return { full: `${m[1].trim().replace(/^["']|["']$/g, "") || "TrackMyPet"} <${m[2]}>`, email: m[2] };
+  return { full: `TrackMyPet <${f}>`, email: f };
+}
+let lastMailError = "";
 async function sendEmail(to, subject, text) {
   if (!to) return;
   if (env.MAIL_LOG_FILE) fs.appendFileSync(env.MAIL_LOG_FILE, JSON.stringify({ to, subject, text }) + "\n"); // development: see outgoing mail
@@ -336,18 +345,20 @@ async function sendEmail(to, subject, text) {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: env.MAIL_FROM ? `TrackMyPet <${env.MAIL_FROM}>` : "TrackMyPet <onboarding@resend.dev>", to: [to], subject, text }),
+      body: JSON.stringify({ from: mailFrom().full, to: [to], subject, text }),
     });
-    if (!r.ok) log("resend error", r.status, await r.text());
+    if (!r.ok) { lastMailError = `Resend ${r.status}: ${await r.text()}`; log("resend error", lastMailError); throw new Error(lastMailError); }
+    lastMailError = "";
     return;
   }
   if (!env.SENDGRID_API_KEY) return log("email (not configured)", to, subject);
   const r = await fetch("https://api.sendgrid.com/v3/mail/send", {
     method: "POST",
     headers: { Authorization: "Bearer " + env.SENDGRID_API_KEY, "Content-Type": "application/json" },
-    body: JSON.stringify({ personalizations: [{ to: [{ email: to }] }], from: { email: env.MAIL_FROM || "alerts@trackmypet.app", name: "TrackMyPet" }, subject, content: [{ type: "text/plain", value: text }] }),
+    body: JSON.stringify({ personalizations: [{ to: [{ email: to }] }], from: { email: mailFrom().email, name: "TrackMyPet" }, subject, content: [{ type: "text/plain", value: text }] }),
   });
-  if (!r.ok) log("sendgrid error", r.status, await r.text());
+  if (!r.ok) { lastMailError = `SendGrid ${r.status}: ${await r.text()}`; log("sendgrid error", lastMailError); throw new Error(lastMailError); }
+  lastMailError = "";
 }
 // Twilio needs E.164 (+16505550199); people type "(650) 555-0199". Assumes US/Canada when no country code.
 function e164(phone) {
@@ -882,6 +893,14 @@ async function api(req, res, parts, url) {
     const ids = Object.entries(db.tagstock).filter(([, x]) => x.batch === which && !x.retired).map(([t]) => t).sort();
     if (!ids.length) return send(res, 404, "not found");
     return send(res, 200, "tag_id,qr_url\n" + ids.map((t) => `${t},${base}/t/${t}`).join("\n") + "\n", { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="trackmypet-tags-${which}.csv"` });
+  }
+  if (coll === "admin" && id === "mail-test" && req.method === "POST") {
+    if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
+    const a = accountByUid(uid), to = a ? a[0] : "";
+    const info = { to, from: mailFrom().full, provider: env.RESEND_API_KEY ? "Resend" : env.SENDGRID_API_KEY ? "SendGrid" : "none" };
+    if (info.provider === "none") return send(res, 200, Object.assign(info, { ok: false, error: "No e-mail service set: add RESEND_API_KEY on Render." }));
+    try { await sendEmail(to, "TrackMyPet test e-mail", `This is a test from ${publicUrl()}.\nIf you're reading it, e-mail works.`); return send(res, 200, Object.assign(info, { ok: true })); }
+    catch (e) { return send(res, 200, Object.assign(info, { ok: false, error: e.message })); }
   }
   if (coll === "admin" && id === "backup" && req.method === "GET") {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");

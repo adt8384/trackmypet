@@ -463,3 +463,24 @@ test("photos go out as cacheable links, come back as stored photos; unchanged li
   const raw = await new Promise((res) => require("node:http").get(base + "/js/app.js", { headers: { "Accept-Encoding": "gzip" } }, (r) => { r.resume(); res(r.headers); }));
   assert.equal(raw["content-encoding"], "gzip");
 });
+
+test("admin test e-mail reports the sender, and MAIL_FROM works with or without a display name", async () => {
+  const fs = require("node:fs");
+  const mod = await user("mod");
+  const before = process.env.MAIL_FROM;
+  process.env.RESEND_API_KEY = "re_test";
+  const realFetch = global.fetch; let sentFrom = "";
+  global.fetch = async (u, o) => { if (String(u).includes("api.resend.com")) { sentFrom = JSON.parse(o.body).from; return new Response("{}", { status: 200 }); } return realFetch(u, o); };
+  try {
+    process.env.MAIL_FROM = "TrackMyPet <alerts@trackapet.app>";
+    let r = await call("POST", "/api/admin/mail-test", null, mod.token);
+    assert.equal(r.body.ok, true); assert.equal(sentFrom, "TrackMyPet <alerts@trackapet.app>");
+    process.env.MAIL_FROM = "alerts@trackapet.app";
+    r = await call("POST", "/api/admin/mail-test", null, mod.token);
+    assert.equal(sentFrom, "TrackMyPet <alerts@trackapet.app>");
+    global.fetch = async (u, o) => String(u).includes("api.resend.com") ? new Response('{"message":"The trackapet.app domain is not verified."}', { status: 403 }) : realFetch(u, o);
+    r = await call("POST", "/api/admin/mail-test", null, mod.token);
+    assert.equal(r.body.ok, false); assert.match(r.body.error, /not verified/);
+    assert.equal((await call("POST", "/api/admin/mail-test", null, (await user("notadmin")).token)).status, 403);
+  } finally { global.fetch = realFetch; delete process.env.RESEND_API_KEY; if (before === undefined) delete process.env.MAIL_FROM; else process.env.MAIL_FROM = before; }
+});

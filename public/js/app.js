@@ -2083,7 +2083,7 @@ function reportForm(p) {
 /* ------------------------------------------------------------------ admin review */
 routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
-  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Admin</h1><p class="muted" style="margin:0">Pre-printed QR tags, reported posts, the Premium waitlist and tester feedback.</p></div><button class="btn sm" id="admBackup">Download backup</button></div><h2>Pre-printed QR tags</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make a batch of new tag IDs, then download it as a <b>print sheet (PDF)</b> to print yourself (actual size: 2-inch circles for punching and laminating, or 30 mm circles for stickers), as <b>QR images (SVG)</b> for a print shop or engraver, or as a <b>spreadsheet</b> for printers who make the QR codes themselves. Whoever scans a new tag first is asked to link it to their pet.</p>
+  $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Admin</h1><p class="muted" style="margin:0">Pre-printed QR tags, reported posts, the Premium waitlist and tester feedback.</p></div><div class="row" style="gap:8px"><button class="btn sm" id="admMail">Send test e-mail</button><button class="btn sm" id="admBackup">Download backup</button></div></div><div id="admMailOut"></div><h2>Pre-printed QR tags</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make a batch of new tag IDs, then download it as a <b>print sheet (PDF)</b> to print yourself (actual size: 2-inch circles for punching and laminating, or 30 mm circles for stickers), as <b>QR images (SVG)</b> for a print shop or engraver, or as a <b>spreadsheet</b> for printers who make the QR codes themselves. Whoever scans a new tag first is asked to link it to their pet.</p>
     <form id="tbf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="min-width:110px"><label class="lbl" for="tb1">How many</label><input class="in" id="tb1" name="count" type="number" min="1" max="2000" value="100" required></div><div class="field" style="flex:1;min-width:180px"><label class="lbl" for="tb2">Label (for you)</label><input class="in" id="tb2" name="label" placeholder="e.g. Farmers market, Dec"></div><button class="btn primary">Make batch</button></form>
     <div id="tbList" class="stack-sm"></div></div>
     <h2>Invite links</h2><div class="card pad stack-sm" id="admInv"><p class="small muted" style="margin:0">Make a one-time sign-up link to reply to a lost-pet post on Nextdoor or Facebook. The first person to sign up with it gets one free QR tag (a new tag ID, never one from a printed batch); after that it works as a normal sign-up link. Make a new link for each post.</p>
@@ -2091,6 +2091,15 @@ routes.admin = async function () {
     <div id="invOut"></div><div id="invList" class="stack-sm"></div></div>
     <h2>Reported posts</h2><p class="small muted" style="margin:-6px 0 0">A post is hidden automatically after 3 reports.</p><div id="admR" class="stack"><div class="card pad muted">Loading…</div></div>
     <h2>Premium waitlist</h2><div id="admW" class="card pad"></div><h2>Feedback</h2><div id="admF" class="stack"></div></div>`;
+  $("#admMail").onclick = async (ev) => {
+    ev.target.disabled = true; $("#admMailOut").innerHTML = `<div class="banner small">Sending…</div>`;
+    try {
+      const r = await S.P.admin.mailTest();
+      $("#admMailOut").innerHTML = r.ok ? `<div class="banner ok small">Sent to <b>${esc(r.to)}</b> from <b>${esc(r.from)}</b> via ${esc(r.provider)}. Check your inbox (and spam).</div>`
+        : `<div class="banner bad small"><b>Not sent.</b> From: ${esc(r.from)} · ${esc(r.provider)}<br>${esc(r.error || "")}${/not verified|domain/i.test(r.error || "") ? "<br>Fix: in Resend → Domains, verify the domain used in MAIL_FROM (or change MAIL_FROM to match a verified domain)." : ""}</div>`;
+    } catch (e) { $("#admMailOut").innerHTML = `<div class="banner bad small">${esc(e.message)}</div>`; }
+    ev.target.disabled = false;
+  };
   $("#admBackup").onclick = async () => {
     try { const data = await S.P.admin.backup(); await S.P.download("trackmypet-backup-" + new Date().toISOString().slice(0, 10) + ".json", new Blob([JSON.stringify(data)], { type: "application/json" })); }
     catch (e) { toast(e.message || "Couldn't make the backup"); }
