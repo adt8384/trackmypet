@@ -9,6 +9,7 @@ process.env.DATA_FILE = path.join(os.tmpdir(), "tmp-test-" + Date.now() + ".json
 process.env.SEED_DEMO = process.env.SEED_DEMO || "0";
 process.env.MAIL_LOG_FILE = path.join(os.tmpdir(), "tmp-mail-" + Date.now() + ".log");
 process.env.ADMIN_EMAILS = "mod@example.com";
+process.env.DATA_KEY = "test-data-key-0123456789abcdef";
 process.env.BACKUP_DIR = path.join(os.tmpdir(), "tmp-backups-" + Date.now());
 delete process.env.TAG_SECRET;
 const { server, ready } = require("./server.js");
@@ -279,9 +280,11 @@ test("contact details: private by default on posts, owner's choice on pets", asy
   assert.equal((await call("GET", "/api/posts/" + priv, null, n.token)).body.contact.phone, undefined);
   assert.equal((await call("GET", "/api/posts/" + priv, null, o.token)).body.contact.phone, "650-555-0101", "author still sees it");
   const pet = (await call("POST", "/api/pets", { name: "Pip", contact: { phone: "650-555-0101", email: "olga@example.com", showPhone: false, showEmail: true } }, o.token)).body.id;
-  const pp = (await call("GET", "/api/pets/" + pet)).body.contact;
+  const pp = (await call("GET", "/api/pets/" + pet, null, n.token)).body.contact;
   assert.equal(pp.phone, "");
-  assert.equal(pp.email, "olga@example.com");
+  assert.equal(pp.email, "olga@example.com", "a signed-in member sees what the owner chose to show");
+  const anon = (await call("GET", "/api/pets/" + pet)).body.contact;
+  assert.equal(anon.email, "", "people who aren't signed in never see it");
 });
 
 test("blocking drops messages; scam-like messages are flagged", async () => {
@@ -529,4 +532,65 @@ test("sign in with Google/Apple: verified tokens create or link accounts; bad to
     r = await oc({ provider: "apple", idToken: sign({ iss: "https://appleid.apple.com", aud: "x", sub: "a-2", email: "q@example.com", email_verified: true }) });
     assert.equal(r.status, 400); assert.match(r.body.error, /isn't set up/);
   } finally { delete process.env.GOOGLE_CLIENT_ID; delete process.env.APPLE_CLIENT_ID; }
+});
+
+test("contact details are encrypted at rest; owner phone/e-mail hidden unless shown on purpose", async () => {
+  const fs = require("node:fs");
+  const srv = require("./server.js");
+  const u = await user("cipher");
+  await call("PATCH", "/api/profiles/" + u.uid, { phone: "650-555-0142" }, u.token);
+  const { body: { id: petId } } = await call("POST", "/api/pets", { name: "Mochi", species: "cat", contact: { name: "C", phone: "650-555-0142", email: "cipher@example.com" } }, u.token);
+  await srv.flushNow();
+  const onDisk = fs.readFileSync(process.env.DATA_FILE, "utf8");
+  assert.ok(!onDisk.includes("cipher@example.com"), "e-mail not stored in plain text");
+  assert.ok(!onDisk.includes("650-555-0142"), "phone not stored in plain text");
+  assert.ok(onDisk.includes("enc1:"));
+  assert.equal((await call("GET", "/api/health")).body.encrypted, true);
+  // the owner still sees their own details; a stranger sees nothing until the owner opts in
+  assert.equal((await call("GET", "/api/pets/" + petId, null, u.token)).body.contact.phone, "650-555-0142");
+  const other = await user("stranger");
+  assert.equal((await call("GET", "/api/pets/" + petId, null, other.token)).body.contact.phone, "");
+  await call("PATCH", "/api/pets/" + petId, { contact: { showPhone: true } }, u.token);
+  assert.equal((await call("GET", "/api/pets/" + petId, null, other.token)).body.contact.phone, "650-555-0142");
+  // login still works with the e-mail (account rows are keyed by a hash on disk)
+  assert.equal((await call("POST", "/api/auth/login", { email: "cipher@example.com", password: "correct-horse" }, null, { "X-Forwarded-For": "10.88.0.1" })).status, 200);
+  // the support address isn't published
+  const cfg = await (await fetch(base + "/config.js")).text();
+  assert.ok(!/supportEmail/.test(cfg));
+});
+
+test("signed out, you can report a found pet; owners' replies are relayed without revealing the finder", async () => {
+  const fs = require("node:fs");
+  const srv = require("./server.js");
+  const ip = { "X-Forwarded-For": "10.66.0.1" };
+  // needs a way to reach the finder, and a photo or description
+  assert.equal((await call("POST", "/api/guest-found", { species: "dog", where: "Laurel St" }, null, ip)).status, 400);
+  assert.equal((await call("POST", "/api/guest-found", { species: "dog", where: "Laurel St", description: "brown lab" }, null, ip)).status, 400);
+  const r = await call("POST", "/api/guest-found", { species: "dog", where: "Laurel St", description: "brown lab, red collar", email: "finder9@example.com", neighborhood: "San Carlos" }, null, ip);
+  assert.equal(r.status, 201);
+  const post = (await call("GET", "/api/posts")).body.find((p) => p.id === r.body.id);
+  assert.equal(post.type, "found"); assert.equal(post.guest, true);
+  assert.ok(!JSON.stringify(post).includes("finder9@example.com"), "finder's e-mail is not public");
+  // other things still need an account
+  assert.equal((await call("POST", "/api/posts", { type: "lost", text: "x" }, null, ip)).status, 401);
+  // an owner's "this is my pet" reaches the finder by e-mail
+  const owner = await user("relayowner");
+  await call("POST", "/api/notifications", { to: post.authorId, kind: "claim", title: "I think that's my dog", body: "Call me", fromName: "Owner", fromPhone: "650-555-0100" }, owner.token);
+  await new Promise((res) => setTimeout(res, 50));
+  const mail = fs.readFileSync(process.env.MAIL_LOG_FILE, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(mail.some((m) => m.to === "finder9@example.com" && /my dog/.test(m.subject) && /650-555-0100/.test(m.text)));
+  // rate limit for signed-out reports
+  for (let i = 0; i < 3; i++) await call("POST", "/api/guest-found", { species: "cat", where: "Elm", description: "grey", phone: "6505550111" }, null, { "X-Forwarded-For": "10.66.0.9" });
+  assert.equal((await call("POST", "/api/guest-found", { species: "cat", where: "Elm", description: "grey", phone: "6505550111" }, null, { "X-Forwarded-For": "10.66.0.9" })).status, 429);
+});
+
+test("admin can delete every unused QR code at once; linked ones keep working", async () => {
+  const mod = await user("mod");
+  const b1 = await call("POST", "/api/admin/tag-batch", { count: 3, label: "A" }, mod.token);
+  const b2 = await call("POST", "/api/admin/tag-batch", { count: 2, label: "B" }, mod.token);
+  assert.equal(b1.status, 201); assert.equal(b2.status, 201);
+  const r = await call("DELETE", "/api/admin/tag-batch?batch=*", null, mod.token);
+  assert.equal(r.status, 200); assert.ok(r.body.removed >= 5);
+  const left = (await call("GET", "/api/admin/tag-batches", null, mod.token)).body;
+  assert.ok(!left.some((b) => b.label === "A" || b.label === "B"));
 });

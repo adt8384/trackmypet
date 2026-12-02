@@ -10,27 +10,45 @@ h1{font-size:30px;line-height:1.15;margin:0 0 6px}h2{font-size:19px;margin:28px 
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 18px 16px}ul{padding-left:20px}
 </style></head><body><main>
 <header><img src="logo-mark.svg" alt=""><b style="font-size:20px">TrackMyPet</b></header>
-<h1>Privacy policy</h1><p class="muted">Last updated 30 November 2026</p>
+<h1>Privacy policy</h1><p class="muted">Last updated 1 December 2026</p>
 <div class="card">
-<h2>What TrackMyPet does</h2><p>TrackMyPet helps neighbours find lost pets: pet profiles, lost and found alerts, photo matching, printable flyers and collar tags with QR codes and live location.</p>
+<h2>What TrackMyPet does</h2><p>TrackMyPet helps neighbours find lost pets: pet profiles, lost and found alerts, photo matching, a map of lost and found pets, printable flyers, and collar tags with QR codes (and, with Premium when it launches, live GPS location).</p>
 <h2>Information we collect</h2><ul>
-<li><b>Account details:</b> your display name, neighbourhood and ZIP/postcode, and, if you add them, your e-mail address and mobile number.</li>
-<li><b>Pet profiles:</b> names, photos, descriptions, markings and an optional microchip number (never shown to other people).</li>
-<li><b>Posts and messages:</b> lost, found and sighting posts, comments, photos and the messages finders send to owners.</li>
-<li><b>Location:</b> only when you choose "Use my location" (to fill in where a pet was found or set a safe zone), and positions reported by a TrackMyPet Live Tag you activate. The app does not track your phone in the background.</li>
-<li><b>Device push token:</b> if you allow notifications, so we can send you alerts.</li>
-<li><b>Tag scans:</b> when someone scans your pet's QR tag we record the time so we can alert you.</li></ul>
+<li><b>Account details:</b> your name, e-mail address, password (stored only as a one-way scrambled hash), neighbourhood and ZIP code, and your mobile number if you add one. If you sign in with Google or Apple, we get your name, e-mail and an account ID from that service, and nothing else.</li>
+<li><b>Pet profiles:</b> names, photos, descriptions, markings and an optional microchip number (never shown to anyone else).</li>
+<li><b>Posts and messages:</b> lost, found and sighting posts, comments, photos, places you type or pin on the map, and messages between finders and owners.</li>
+<li><b>Found-pet reports without an account:</b> what you tell us about the pet and where you found it, plus the phone number or e-mail you leave so the owner can reply.</li>
+<li><b>Location:</b> only when you tap "Use my location" or drop a pin, and positions sent by a Live Tag you activate. The app never tracks your phone in the background.</li>
+<li><b>Notifications:</b> a push token if you allow notifications.</li>
+<li><b>Tag scans:</b> when someone scans your pet's QR tag we record the time so we can alert you.</li>
+<li><b>Feedback</b> you send us, and basic technical logs (such as errors) to keep the service working.</li></ul>
+<h2>Your phone number and e-mail stay private</h2><ul>
+<li>They are <b>never shown publicly by default</b>. Finders and neighbours reach you through TrackMyPet, and we forward their messages to you by push, e-mail or text.</li>
+<li>You can choose to show your phone or e-mail on a pet's page and flyer. Even then, only signed-in members see them in the app; people who aren't signed in can only send you a message.</li>
+<li>If you report a found pet without an account, your contact details are used only to forward owners' replies to you, and are never shown to anyone.</li>
+<li>When you send someone a message and include your phone or e-mail, that person receives it.</li></ul>
+<h2>How we protect your information</h2><ul>
+<li>Everything travels over encrypted connections (HTTPS).</li>
+<li>E-mail addresses, phone numbers and microchip numbers are <b>encrypted in our database and backups</b> (AES-256), and are only decrypted on our server when needed to deliver an alert or show you your own details.</li>
+<li>Passwords are never stored, only a scrambled hash of them.</li>
+<li>Access to the data is limited to the TrackMyPet team, who use it only to run the service and handle reports of misuse.</li></ul>
 <h2>How we use it</h2><ul>
-<li>To show lost and found alerts to people in the same neighbourhood or ZIP code.</li>
-<li>To compare a found pet's photo with registered pets and alert the owners of strong matches. Photos are sent to our AI provider (Anthropic) only to perform that comparison.</li>
-<li>To send alerts by push notification, text message (Twilio) and e-mail (SendGrid).</li>
-<li>To process Premium payments (Stripe or Apple). We never see your full card number.</li></ul>
-<h2>What other people can see</h2><p>Your display name and neighbourhood appear on your posts. Your pet's profile, photos and the contact details you choose to show appear on its public page, its flyer and when its tag is scanned. You can hide your phone number or e-mail on each pet.</p>
+<li>To show lost and found alerts to people in the same neighbourhood or ZIP code, and on the map.</li>
+<li>To compare a found pet's photo with registered pets and alert the owners of strong matches.</li>
+<li>To send you alerts, sign-in links and password resets.</li>
+<li>To keep the community safe: we flag messages that look like scams, and hide posts reported by several people.</li></ul>
+<h2>Services that process data for us</h2><ul>
+<li><b>Render</b> (hosting) and <b>Neon</b> (database), in the United States.</li>
+<li><b>Anthropic</b>: photos are sent to its Claude AI only to compare pets; Anthropic doesn't use them to train its models.</li>
+<li><b>Resend</b> (e-mail) and, if text alerts are switched on, <b>Twilio</b> (text messages).</li>
+<li><b>OpenStreetMap</b>: places you type are looked up to show them on the map; map tiles are loaded from OpenStreetMap.</li>
+<li><b>Google</b> or <b>Apple</b>, only if you choose to sign in with them.</li>
+<li><b>Stripe</b> or <b>Apple</b> for Premium payments, when Premium launches. We never see your full card number.</li></ul>
 <h2>What we don't do</h2><p>We don't sell your data, use it for advertising, or track you across other apps and websites.</p>
-<h2>Signing in with Google or Apple</h2><p>If you choose <b>Continue with Google</b> or <b>Continue with Apple</b>, we receive your name, your e-mail address and an ID for your account from that service, and nothing else: no contacts, no password, no access to your Google or Apple account. If you use Apple's <i>Hide My Email</i>, we only see the relay address Apple gives us.</p><h2>Keeping and deleting data</h2><p>Your data is kept while your account exists. You can delete your account at any time in the app under <b>Profile &amp; settings → Delete my account</b>; this permanently removes your profile, pets, photos, posts, tags and alerts.</p>
+<h2>Keeping and deleting data</h2><p>Your data is kept while your account exists. Delete your account at any time under <b>Profile &amp; settings → Delete my account</b>: this permanently removes your profile, pets, photos, posts, tags and alerts. Encrypted backups are kept for 7 days, so deleted data disappears from them within a week. Contact details left with a found-pet report without an account are deleted after 90 days.</p>
 <h2>Children</h2><p>TrackMyPet is not directed to children under 13.</p>
-</div><p class="muted">Contact: <span id="mail">the TrackMyPet team through the app's Profile page</span></p>
+<h2>Changes</h2><p>If we change this policy we'll update the date above, and tell you in the app if the change is significant.</p>
+</div>
+<p class="muted">Questions or requests about your data: use <a href="./#feedback">Send feedback</a> in the app and choose "A question or request about my data", with your e-mail so we can reply.</p>
 <p><a href="./#feed">← Back to TrackMyPet</a></p></main>
-<script>window.TMP_CONFIG=window.TMP_CONFIG||{};</script><script src="config.js"></script>
-<script>{const e=(window.TMP_CONFIG||{}).supportEmail;if(e&&/^[^@\s<>"']+@[^@\s<>"']+$/.test(e)){const a=document.createElement("a");a.href="mailto:"+e;a.textContent=e;const m=document.getElementById("mail");m.textContent="";m.append(a);}}</script>
 </body></html>

@@ -32,6 +32,8 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
+      - key: DATA_KEY           # encrypts e-mails & phone numbers at rest: any long random text; keep a copy somewhere safe
+        sync: false
       - key: GOOGLE_CLIENT_ID   # Sign in with Google (docs/DEPLOY.md)
         sync: false
       - key: APPLE_CLIENT_ID    # Sign in with Apple: the Services ID

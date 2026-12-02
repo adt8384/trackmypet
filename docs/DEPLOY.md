@@ -39,7 +39,7 @@ python3 scripts/e2e.py http://localhost:8080 /tmp/shots   # optional browser smo
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | Postgres connection string (Neon, Render Postgres, Supabase…) |
-| `SUPPORT_EMAIL` | shown on privacy & support pages |
+| `SUPPORT_EMAIL` | where admin alerts go (never shown publicly) |
 | `ANTHROPIC_API_KEY` | photo matching |
 | `ADMIN_EMAILS` | your e-mail (comma-separate several): shows **Review reports** to review reported posts and tester feedback. Defaults to `SUPPORT_EMAIL` |
 | `SEED_DEMO` | `0` = no sample neighbourhood (also removes it if it was loaded) |
@@ -159,3 +159,18 @@ The buttons appear automatically once their IDs are set on Render (Environment).
 4. So mail reaches people who use *Hide My Email*: *Services → Sign in with Apple for Email Communication* → add `trackapet.app` and `alerts@trackapet.app`.
 
 Accounts are matched by e-mail: someone who signed up with a password and later taps Google/Apple with the same address lands in the same account.
+
+## Encrypting contact details (DATA_KEY)
+
+Set `DATA_KEY` on Render to any long random text (40+ characters from a password generator). From the next start,
+e-mail addresses, phone numbers and microchip numbers are stored encrypted (AES-256-GCM) in the database, the data
+file and the daily backups, and account rows are keyed by a keyed hash instead of the e-mail. `/api/health` shows
+`"encrypted": true`.
+
+**Keep a copy of DATA_KEY in your password manager.** Without it nobody, including you, can read the stored e-mails
+and phone numbers, so people couldn't log in. Never change it once set (there's no re-encryption tool yet).
+
+Privacy defaults: owners' phone numbers and e-mails are hidden unless they tick "Show my phone/e-mail" on a pet, and
+even then only signed-in members see them. Signed out, people can browse and report a found pet (`/api/guest-found`,
+3 per hour per IP); their contact details are used only to forward owners' replies and are deleted after 90 days.
+The support address (`SUPPORT_EMAIL`) is no longer published anywhere; it's only used to send you admin alerts.

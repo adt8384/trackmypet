@@ -114,6 +114,8 @@ $("#modalClose").addEventListener("click", closeModal);
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) closeModal(); });
 
+// Signed out (on our server): you can browse and report a found pet; everything else needs an account.
+const isGuest = () => !!(S.P && S.P.auth && !S.me);
 function needAccount(msg) {
   if (S.P && S.P.auth && !S.me) { openAuth("signup", msg || "Create a free account (or log in) to do that."); return true; }
   return false;
@@ -376,7 +378,7 @@ function postCard(p) {
       ${p.text ? `<p class="text">${esc(p.text)}</p>` : ""}
       ${p.matchSummary ? `<p class="small muted">${esc(p.matchSummary)}</p>` : ""}
     </div>
-    <div class="bar">
+    ${isGuest() ? `<div class="bar"><a class="act strong" href="#login">${ico("hand")}<span>Log in to help, contact or share</span></a></div>` : `<div class="bar">
       ${p.type === "lost" && !reunited && !mine ? btn("saw", "eye", "I saw this pet", "strong") : ""}
       ${p.type === "found" && !reunited && !mine ? btn("mine", "hand", "This is my pet", "strong") : ""}
       ${(p.type === "lost" || p.type === "found") && !mine && !reunited ? btn("contact", "phone", "Contact") : ""}
@@ -385,7 +387,7 @@ function postCard(p) {
       ${btn("comment", "chat", "Comment" + (comments.length ? ` (${comments.length})` : ""))}
       ${btn("share", "share", "Share")}
       ${mine ? btn("delpost", "trash", "Delete", "end") : S.P && S.P.report && S.me && S.email ? btn("report", "flag", "Report", "end") : ""}
-    </div>
+    </div>`}
     ${comments.length ? `<div class="comments">${comments.slice(-6).map((c) => `<div class="comment">${avatar(c.by, c.name)}<div class="bubble ${c.kind === "sighting" ? "sighting" : ""}"><b>${esc(c.name || "Neighbour")}</b> <span class="small muted">${timeAgo(c.at)}${c.kind === "sighting" ? " · sighting" : ""}</span><div>${esc(c.text)}</div>${c.where ? `<div class="small muted">${ico("pin")} ${esc(c.where)}</div>` : ""}${c.photo ? photoOrPh(c.photo, "", "Sighting photo").replace("<img ", '<img style="margin-top:6px;border-radius:10px;max-height:220px" ') : ""}</div></div>`).join("")}</div>` : ""}
   </article>`;
 }
@@ -436,7 +438,7 @@ routes.feed = function () {
     ${S.P.auth && !S.me ? guestHero() : ""}
     ${S.filter === "all" && !S.q ? missingBoard() : ""}
     ${walkCard()}
-    <div class="row ctarow"><a class="btn mapcta" href="#map">${ico("pin")} See lost &amp; found pets on the map</a><button class="btn" id="inviteBtn">${ico("share")} Invite neighbours</button></div>
+    <div class="row ctarow"><a class="btn mapcta" href="#map">${ico("pin")} See lost &amp; found pets on the map</a>${isGuest() ? "" : `<button class="btn" id="inviteBtn">${ico("share")} Invite neighbours</button>`}</div>
     <div class="card pad stack-sm composer-card">
       <div class="composer">${avatar(S.me, me ? me.displayName : "?")}<textarea id="compose" rows="1" placeholder="Share a sighting or ask your neighbours…"></textarea></div>
       <div class="row between">
@@ -784,7 +786,7 @@ routes.pets = function () {
 function petForm(pet) {
   if (needAccount("Create a free account (or log in) to register your pets.")) return;
   const me = myProfile() || {};
-  const p = pet || { species: "dog", contact: { phone: me.phone, email: me.email, showPhone: true, showEmail: true }, neighborhood: me.neighborhood, zip: me.zip };
+  const p = pet || { species: "dog", contact: { phone: me.phone, email: me.email, showPhone: false, showEmail: false }, neighborhood: me.neighborhood, zip: me.zip };
   const c = p.contact || {};
   openModal(pet ? `Edit ${pet.name}` : "Add a pet", `<form id="petf" class="stack">
     ${pickerHtml("Photos (up to 3)", "Face, full side view and any unique markings. These power photo matching.")}
@@ -802,8 +804,9 @@ function petForm(pet) {
     <div class="grid2"><div class="field"><label class="lbl" for="pnb">Neighbourhood</label><input class="in" id="pnb" name="neighborhood" value="${esc(p.neighborhood || "")}"></div><div class="field"><label class="lbl" for="pzp">ZIP / postcode</label><input class="in" id="pzp" name="zip" value="${esc(p.zip || "")}"></div></div>
     <h3>How finders reach you</h3>
     <div class="grid2"><div class="field"><label class="lbl" for="cph">Phone (for calls &amp; texts)</label><input class="in" id="cph" name="phone" type="tel" value="${esc(c.phone || "")}"></div><div class="field"><label class="lbl" for="cem">E-mail</label><input class="in" id="cem" name="email" type="email" value="${esc(c.email || "")}"></div></div>
-    <label class="check"><input type="checkbox" name="showPhone" ${c.showPhone !== false ? "checked" : ""}> Show my phone on this pet's public page and flyer</label>
-    <label class="check"><input type="checkbox" name="showEmail" ${c.showEmail !== false ? "checked" : ""}> Show my e-mail on this pet's public page and flyer</label>
+    <p class="small muted" style="margin:0">Private by default: finders message you through TrackMyPet and you get it by text, e-mail and push. Only signed-in members ever see details you choose to show.</p>
+    <label class="check"><input type="checkbox" name="showPhone" ${c.showPhone === true ? "checked" : ""}> Show my phone on this pet's page and flyer</label>
+    <label class="check"><input type="checkbox" name="showEmail" ${c.showEmail === true ? "checked" : ""}> Show my e-mail on this pet's page and flyer</label>
     <p class="small muted" id="aiNote"></p>
     <button class="btn primary" id="petSave">${pet ? "Save changes" : "Create profile"}</button></form>`, async (root) => {
     const photos = photoPicker($(".photo-field", root), 3, p.photos);
@@ -837,7 +840,7 @@ routes.pet = function (id) {
   if (!p) { $("#view").innerHTML = `<div class="card pad">${S.loaded.pets ? "This pet profile isn't available." : "Loading…"}</div>`; return; }
   const mine = p.ownerId === S.me;
   const c = p.contact || {};
-  const pub = { phone: c.showPhone ? c.phone : "", email: c.showEmail ? c.email : "" };
+  const pub = { phone: c.showPhone === true ? c.phone : "", email: c.showEmail === true ? c.email : "" };
   const lostPost = S.posts.find((x) => x.petId === p.id && x.type === "lost" && x.status !== "reunited");
   const t = p.traits;
   $("#view").innerHTML = `<div class="stack">
@@ -863,6 +866,10 @@ routes.pet = function (id) {
       </div>
 
       <div class="row between"><span class="small muted">Live location: ${p.tagId ? `<a href="#tags">tag ${esc(p.tagId)}</a>` : "no tag linked"}</span>${!p.tagId ? `<a class="btn sm" href="#tags">${isPremium() ? "Link a live tag" : "Get a live GPS tag"}</a>` : ""}</div>
+    </div>` : isGuest() ? `<div class="card pad stack">
+      <h2>Found ${esc(p.name)}?</h2>
+      <div class="row"><button class="btn primary" id="sawPet">I found ${esc(p.name)}</button></div>
+      <p class="small muted" style="margin:0">Your message goes straight to the owner. <a href="#login">Log in</a> to share this pet or see more ways to help.</p>
     </div>` : `<div class="card pad stack">
       <h2>Found or spotted ${esc(p.name)}?</h2>
       <div class="row"><button class="btn primary" id="sawPet">Alert the owner</button><button class="btn" id="sharePetBtn">${ico("share")} Share</button>${lostPost ? `<a class="btn" href="#post-${esc(lostPost.id)}">See the lost alert</a>` : ""}</div>
@@ -890,7 +897,7 @@ async function flyerFor(pet, post) {
     const blob = await PrintKit.flyerPdf(pet, {
       lastSeen: li.lastSeen || (post && post.where) || "", lastSeenAt: li.lastSeenAt || (post && post.when) || "",
       reward: li.reward || (post && post.reward) || "", notes: li.notes || "",
-      phone: c.showPhone !== false ? c.phone : "", email: c.showEmail !== false ? c.email : "",
+      phone: c.showPhone === true ? c.phone : "", email: c.showEmail === true ? c.email : "",
     }, petUrl(pet));
     await S.P.download(`LOST-${pet.name}-flyer.pdf`, blob);
     toast("Flyer saved — print it on Letter or A4 paper");
@@ -970,9 +977,10 @@ async function reverseMatch(pet, postId) {
 /* ------------------------------------------------------------------ found */
 routes.found = function () {
   const me = myProfile() || {};
+  const guest = isGuest();
   $("#view").innerHTML = `<div class="stack">
     <h1>I found a pet</h1>
-    <p class="muted" style="margin:0">Add a photo if you can: we compare it with every registered pet and instantly alert the owners of the top 3 matches scoring ${MATCH_THRESHOLD}% or higher. No photo? Describe the pet and we'll match on the details and post it for neighbours.</p>
+    ${guest ? `<p class="muted" style="margin:0">No account needed. Your report goes on the Paw Feed and to neighbours nearby, and owners who recognise the pet reach you privately. <a href="#signup">Create a free account</a> to also run photo matching and alert likely owners straight away.</p>` : `<p class="muted" style="margin:0">Add a photo if you can: we compare it with every registered pet and instantly alert the owners of the top 3 matches scoring ${MATCH_THRESHOLD}% or higher. No photo? Describe the pet and we'll match on the details and post it for neighbours.</p>`}
     <a class="btn sm" href="#shelters" style="align-self:flex-start">${ico("pin")} Where to take a found pet &amp; who to call</a>
     <form id="ff" class="card pad stack">
       ${pickerHtml("Photo of the animal (optional)", "A clear face-and-body photo works best. Up to 2 photos.")}
@@ -982,11 +990,11 @@ routes.found = function () {
       ${pinField("ff")}
       <div class="grid2"><div class="field"><label class="lbl" for="f4">Neighbourhood</label><input class="in" id="f4" name="neighborhood" value="${esc(me.neighborhood || "")}"></div><div class="field"><label class="lbl" for="f5">ZIP / postcode</label><input class="in" id="f5" name="zip" value="${esc(me.zip || "")}"></div></div>
       <div class="field"><label class="lbl" for="f6">Is the pet with you now?</label><select class="in" id="f6" name="custody"><option value="with me">Yes, safe with me</option><option value="seen only">No, just seen</option><option value="at shelter/vet">Taken to a shelter or vet</option></select></div>
-      <div class="grid2"><div class="field"><label class="lbl" for="f7">Your phone</label><input class="in" id="f7" name="phone" type="tel" placeholder="optional"></div><div class="field"><label class="lbl" for="f8">Your e-mail</label><input class="in" id="f8" name="email" type="email" placeholder="optional"></div></div>
-    ${contactNote()}
-      <label class="check"><input type="checkbox" name="post" checked> Also post a "found" alert to the Paw Feed</label>
-      <label class="check"><input type="checkbox" name="contactPublic"> Show my phone and e-mail on this post. <span class="muted">Leave off and neighbours message you privately in the app, which keeps your number away from scammers.</span></label>
-      <button class="btn primary" id="ffGo">Search the pet database</button>
+      <div class="grid2"><div class="field"><label class="lbl" for="f7">Your phone${guest ? "" : " (optional)"}</label><input class="in" id="f7" name="phone" type="tel" autocomplete="tel"></div><div class="field"><label class="lbl" for="f8">Your e-mail${guest ? "" : " (optional)"}</label><input class="in" id="f8" name="email" type="email" autocomplete="email"></div></div>
+    ${guest ? `<p class="small muted" style="margin:0">Leave a phone number or e-mail so the owner can reach you. It's never shown publicly: owners' messages are forwarded to you.</p>` : contactNote()}
+      ${guest ? "" : `<label class="check"><input type="checkbox" name="post" checked> Also post a "found" alert to the Paw Feed</label>
+      <label class="check"><input type="checkbox" name="contactPublic"> Show my phone and e-mail on this post. <span class="muted">Leave off and neighbours message you privately in the app, which keeps your number away from scammers.</span></label>`}
+      <button class="btn primary" id="ffGo">${guest ? "Post found pet" : "Search the pet database"}</button>
     </form>
     <div id="matchOut"></div>
   </div>`;
@@ -997,6 +1005,15 @@ routes.found = function () {
     e.preventDefault();
     const d = formData(e.target), ph = photos();
     if (!ph.length && !String(d.description || "").trim()) { toast("Add a photo, or describe the pet (colour, size, collar…)"); $("#f2").focus(); return; }
+    if (guest && S.P.guestFound) {
+      if (!d.phone && !d.email) { toast("Leave a phone number or e-mail so the owner can reach you"); $("#f7").focus(); return; }
+      $("#ffGo").disabled = true;
+      try {
+        const id = await S.P.guestFound(Object.assign({}, d, coords(d), { photo: ph[0] || "" }));
+        $("#ff").outerHTML = `<div class="card pad stack-sm"><h2>Thank you, your report is posted</h2><p style="margin:0">Neighbours nearby are being alerted. If an owner recognises the pet, their message comes to you by ${d.email ? "e-mail" : ""}${d.email && d.phone ? " or " : ""}${d.phone ? "text" : ""}. Your contact details stay private.</p><div class="row"><a class="btn" href="#post-${esc(id)}">See your report</a><a class="btn primary" href="#signup">Create a free account</a></div></div>`;
+      } catch (ex) { toast((ex && ex.message) || "Couldn't post that — try again."); $("#ffGo").disabled = false; }
+      return;
+    }
     if (!S.canWrite) { if (S.P.auth) openAuth("signup", "Create a free account (or log in) so the owner can reach you."); else toast("You can view but not post here. Ask the owner for Contributor access."); return; }
     $("#ffGo").disabled = true;
     await runFoundMatch(d, ph);
@@ -1088,6 +1105,7 @@ function finderMessage(pet, postId) {
   <button class="btn primary">Send alert</button></form>`, () => {
     $("#fm").addEventListener("submit", async (e) => {
       e.preventDefault(); const d = formData(e.target);
+      if (isGuest() && !d.phone && !d.email) { toast("Add your phone or e-mail so the owner can reply"); return; }
       const ok = await guard(() => notify(pet.ownerId, { kind: "found", title: `${me.displayName || "Someone"} may have found ${pet.name}`, body: `${d.text} — at ${d.where}`, petId: pet.id, postId: postId || "", fromName: me.displayName || "Finder", fromPhone: d.phone, fromEmail: d.email }), "Owner alerted", { guest: true });
       if (ok) closeModal();
     });
@@ -1098,14 +1116,14 @@ function finderMessage(pet, postId) {
 /* What a finder sees after scanning a tag or a pet's QR code: who the pet is, then one tap to reach the owner. */
 function finderView(pet, scanned) {
   const c = pet.contact || {};
-  const reach = { phone: c.showPhone !== false ? c.phone : "", email: c.showEmail !== false ? c.email : "" };
+  const reach = isGuest() ? {} : { phone: c.showPhone === true ? c.phone : "", email: c.showEmail === true ? c.email : "" };
   const photo = (pet.photos || [])[0];
   $("#view").innerHTML = `<div class="finder">
     <div class="finder-top">
       <div class="finder-photo">${photoOrPh(photo, "", pet.name)}</div>
       <h1 class="disp">You found ${esc(pet.name)}!</h1>
       <p>${pet.status === "lost" ? `<b>${esc(pet.name)}'s family is searching for them.</b> ` : ""}${scanned ? "We've just let the owner know this tag was scanned." : "Thank you for helping."} Reach them now:</p>
-      ${contactBlock(reach, `I found ${pet.name} (TrackMyPet)`, c.name)}
+      ${isGuest() ? `<p class="small">Send the owner a message below: they get it straight away by text, e-mail and push.</p>` : contactBlock(reach, `I found ${pet.name} (TrackMyPet)`, c.name)}
       ${pet.markings ? `<p class="small muted">${esc(pet.markings)}</p>` : ""}
     </div>
     <div class="card pad stack">
@@ -1127,6 +1145,7 @@ function finderView(pet, scanned) {
   };
   $("#sm").addEventListener("submit", async (e) => {
     e.preventDefault(); const d = formData(e.target);
+    if (isGuest() && !d.phone && !d.email) { toast("Add your phone or e-mail so the owner can reply"); return; }
     const ok = await guard(() => notify(pet.ownerId, { kind: scanned ? "qr" : "found", title: `Message about ${pet.name} from the person who found them`, body: `${d.text} At: ${d.where}`, petId: pet.id, fromName: "Finder", fromPhone: d.phone, fromEmail: d.email }), "Sent. Thank you!", { guest: true });
     if (ok) e.target.innerHTML = `<div class="banner ok"><b>Sent.</b> ${esc(pet.name)}'s owner has your message${d.phone || d.email ? " and how to reach you" : ""}.</div>`;
   });
@@ -2070,7 +2089,7 @@ function openForgot(prefill) {
       try {
         const r = await S.P.auth.forgot(email);
         $("#fgf").innerHTML = r && r.mail === false
-          ? `<div class="banner warn">E-mail isn't switched on for this site yet, so we can't send reset links. Contact ${esc(CFG.supportEmail || "the TrackMyPet team")} and we'll help.</div>`
+          ? `<div class="banner warn">E-mail isn't switched on for this site yet, so we can't send reset links. Use <a href="#feedback">Send feedback</a> to reach the TrackMyPet team and we'll help.</div>`
           : `<div class="banner ok"><b>Check your inbox.</b> If there's an account for ${esc(email)}, a reset link is on its way. It works for one hour. Check spam if it doesn't arrive in a few minutes.</div>`;
       } catch (ex) { $("#fgErr").textContent = ex.message || "Something went wrong — try again."; $("#fgErr").hidden = false; btn.disabled = false; }
     });
@@ -2163,7 +2182,8 @@ routes.admin = async function () {
   if (!S.isAdmin || !S.P.admin) { $("#view").innerHTML = `<div class="card pad"><h1>Not available</h1><p class="muted">This page is for the TrackMyPet team.</p></div>`; return; }
   $("#view").innerHTML = `<div class="stack-lg"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="stack-sm"><h1>Admin</h1><p class="muted" style="margin:0">Pre-printed QR tags, reported posts, the Premium waitlist and tester feedback.</p></div><div class="row" style="gap:8px"><button class="btn sm" id="admMail">Send test e-mail</button><button class="btn sm" id="admBackup">Download backup</button></div></div><div id="admMailOut"></div><h2>Pre-printed QR tags</h2><div class="card pad stack-sm"><p class="small muted" style="margin:0">Make a batch of new tag IDs, then download it as a <b>print sheet (PDF)</b> to print yourself (actual size: 2-inch circles for punching and laminating, or 30 mm circles for stickers), as <b>QR images (SVG)</b> for a print shop or engraver, or as a <b>spreadsheet</b> for printers who make the QR codes themselves. Whoever scans a new tag first is asked to link it to their pet.</p>
     <form id="tbf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="min-width:110px"><label class="lbl" for="tb1">How many</label><input class="in" id="tb1" name="count" type="number" min="1" max="2000" value="100" required></div><div class="field" style="flex:1;min-width:180px"><label class="lbl" for="tb2">Label (for you)</label><input class="in" id="tb2" name="label" placeholder="e.g. Farmers market, Dec"></div><button class="btn primary">Make batch</button></form>
-    <div id="tbList" class="stack-sm"></div></div>
+    <div id="tbList" class="stack-sm"></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn sm ghost danger" id="tbDelAll">${ico("trash")} Delete all unused QR codes</button></div></div>
     <h2>Invite links</h2><div class="card pad stack-sm" id="admInv"><p class="small muted" style="margin:0">Make a one-time sign-up link to reply to a lost-pet post on Nextdoor or Facebook. The first person to sign up with it gets one free QR tag (a new tag ID, never one from a printed batch); after that it works as a normal sign-up link. Make a new link for each post.</p>
     <form id="invf" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="flex:1;min-width:200px"><label class="lbl" for="inv1">Note (for you)</label><input class="in" id="inv1" name="note" maxlength="120" placeholder="e.g. Nextdoor: lost beagle, San Carlos"></div><button class="btn primary">Create link</button></form>
     <div id="invOut"></div><div id="invList" class="stack-sm"></div></div>
@@ -2208,6 +2228,10 @@ routes.admin = async function () {
     }));
     $$("[data-bsvg]").forEach((x) => (x.onclick = async () => { try { await S.P.download(fname(x, "svg"), new Blob([PrintKit.batchSheetSvg(await rowsOf(x.dataset.bsvg))], { type: "image/svg+xml" })); } catch (e) { toast(e.message || "Couldn't make the file"); } }));
   };
+  $("#tbDelAll").onclick = () => confirmBox("Delete every unused QR code?", "Tag IDs that aren't linked to a pet are cancelled in every batch: if any were printed, scanning them will say the tag was cancelled. Tags already linked to pets keep working. This can't be undone.", "Delete unused", async () => {
+    const r = await guard(() => S.P.admin.deleteTagBatch("*"));
+    if (r) { toast(r.removed ? `Deleted ${r.removed} unused QR code${r.removed > 1 ? "s" : ""}` : "There were no unused QR codes"); drawBatches(); }
+  });
   $("#tbf").addEventListener("submit", async (e) => {
     e.preventDefault(); const d = formData(e.target), btn = e.target.querySelector("button"); btn.disabled = true;
     try { await S.P.admin.tagBatch(+d.count, d.label); toast(`Made ${d.count} tag IDs. Download them below.`); e.target.reset(); await drawBatches(); }
@@ -2266,7 +2290,7 @@ routes.testing = function () {
 };
 function feedbackFormHtml(k) {
   return `<form id="fb${k}" class="stack">
-    <div class="field"><label class="lbl" for="fb${k}1">What kind of feedback?</label><select class="in" id="fb${k}1" name="kind"><option value="bug">Something's broken</option><option value="confusing">Something's confusing</option><option value="idea" selected>An idea or request</option><option value="love">Something I liked</option></select></div>
+    <div class="field"><label class="lbl" for="fb${k}1">What kind of feedback?</label><select class="in" id="fb${k}1" name="kind"><option value="bug">Something's broken</option><option value="confusing">Something's confusing</option><option value="idea" selected>An idea or request</option><option value="love">Something I liked</option><option value="privacy">A question or request about my data</option></select></div>
     <div class="field"><label class="lbl" for="fb${k}2">Tell us more</label><textarea class="in" id="fb${k}2" name="text" rows="4" maxlength="4000" required placeholder="What were you trying to do, and what happened?"></textarea></div>
     ${S.email ? "" : `<div class="field"><label class="lbl" for="fb${k}3">Your e-mail (optional, if you'd like a reply)</label><input class="in" id="fb${k}3" name="email" type="email"></div>`}
     <button class="btn primary" style="align-self:flex-start">Send feedback</button>

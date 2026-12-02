@@ -77,7 +77,7 @@ with sync_playwright() as p:
     m.on("pageerror", lambda e: errors.append("mobile pageerror: " + str(e)))
     m.goto(BASE + "/t/" + tag_id); m.wait_for_timeout(1800)
     shot(m, "08-scan-mobile")
-    m.fill("#s1", "Laurel St & Olive St"); m.click("#sm button.primary"); m.wait_for_timeout(1200)
+    m.fill("#s1", "Laurel St & Olive St"); m.fill("#s3", "650-555-0177"); m.click("#sm button.primary"); m.wait_for_timeout(1200)
     assert m.locator(".banner.ok").count() == 1, "guest message sent"
     m.goto(BASE + "/#feed"); m.wait_for_timeout(1500); shot(m, "09-feed-mobile")
     # owner sees scan alert + the guest's message

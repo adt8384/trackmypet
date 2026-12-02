@@ -32,7 +32,8 @@
  *   STRIPE_PAYMENT_LINK, STRIPE_WEBHOOK_SECRET
  *   APNS_KEY (contents of the .p8, or base64 of it), APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID (default app.trackmypet),
  *   APNS_SANDBOX=1 for Xcode debug builds (TestFlight/App Store builds use production)
- *   SUPPORT_EMAIL       shown on the privacy & support pages
+ *   SUPPORT_EMAIL       where admin alerts go (never shown publicly)
+ *   DATA_KEY            encrypts e-mails & phone numbers at rest (keep a copy; see docs/DEPLOY.md)
  *   CORS_ORIGINS        extra allowed origins (comma-separated); the iOS/Android app origins are always allowed
  *
  * Accounts: e-mail + password (scrypt), bearer session tokens (/api/auth/*).
@@ -59,9 +60,76 @@ for (const k of ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "RESEND_API_KEY", "SEND
 
 /* ----------------------------------------------------------------- storage */
 // Everything lives in memory (small-to-medium scale) and is written through to Postgres or a JSON file.
-const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback", "pushsubs", "config", "tagstock", "invites"];
+const PRIVATE = ["accounts", "sessions", "tokens", "reports", "feedback", "pushsubs", "config", "tagstock", "invites", "guestfinders"];
 const ALL = COLLECTIONS.concat(PRIVATE);
 let db = Object.fromEntries(ALL.map((c) => [c, {}]));
+
+/* ----------------------------------------------------------------- encryption at rest
+   With DATA_KEY set, e-mail addresses, phone numbers and microchip numbers are stored encrypted
+   (AES-256-GCM) in the database, the data file and the backups; account rows are keyed by a keyed hash
+   instead of the e-mail. They're decrypted only in the server's memory. Keep DATA_KEY safe: without it
+   the stored contact details can't be read. */
+const DATA_KEY = env.DATA_KEY ? crypto.createHash("sha256").update("trackmypet-data-key\u0000" + env.DATA_KEY).digest() : null;
+const SECRET_FIELDS = new Set(["email", "phone", "fromEmail", "fromPhone", "microchip"]);
+const encCache = new Map(); // plaintext -> ciphertext, so unchanged values encrypt to the same text (no needless rewrites)
+function encStr(v) {
+  if (!DATA_KEY || typeof v !== "string" || !v || v.startsWith("enc1:")) return v;
+  let c = encCache.get(v);
+  if (c) return c;
+  const iv = crypto.randomBytes(12), ci = crypto.createCipheriv("aes-256-gcm", DATA_KEY, iv);
+  const ct = Buffer.concat([ci.update(v, "utf8"), ci.final()]);
+  c = "enc1:" + Buffer.concat([iv, ci.getAuthTag(), ct]).toString("base64url");
+  if (encCache.size > 200000) encCache.clear();
+  encCache.set(v, c);
+  return c;
+}
+function decStr(v) {
+  if (typeof v !== "string" || !v.startsWith("enc1:")) return v;
+  if (!DATA_KEY) throw new Error("Stored data is encrypted but DATA_KEY is not set on this server.");
+  const b = Buffer.from(v.slice(5), "base64url");
+  const d = crypto.createDecipheriv("aes-256-gcm", DATA_KEY, b.subarray(0, 12));
+  d.setAuthTag(b.subarray(12, 28));
+  const out = Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("utf8");
+  encCache.set(out, v);
+  return out;
+}
+function sealVal(v, key) {
+  if (typeof v === "string") return key && SECRET_FIELDS.has(key) ? encStr(v) : v;
+  if (Array.isArray(v)) return v.map((x) => sealVal(x));
+  if (v && typeof v === "object") { const o = {}; for (const k of Object.keys(v)) o[k] = sealVal(v[k], k); return o; }
+  return v;
+}
+function openVal(v) {
+  if (typeof v === "string") return decStr(v);
+  if (Array.isArray(v)) return v.map(openVal);
+  if (v && typeof v === "object") { const o = {}; for (const k of Object.keys(v)) o[k] = openVal(v[k]); return o; }
+  return v;
+}
+const acctKey = (email) => "a_" + crypto.createHmac("sha256", DATA_KEY).update(String(email)).digest("base64url").slice(0, 32);
+// in-memory record -> [stored id, stored data]
+function sealDoc(coll, id, d) {
+  if (!DATA_KEY) return [id, d];
+  if (coll === "accounts") return [acctKey(id), Object.assign(sealVal(d), { email: encStr(id) })];
+  return [id, sealVal(d)];
+}
+function sealDb(data) {
+  if (!DATA_KEY) return data;
+  const out = {};
+  for (const c of Object.keys(data)) { out[c] = {}; for (const [id, d] of Object.entries(data[c] || {})) { const [k, v] = sealDoc(c, id, d); out[c][k] = v; } }
+  return out;
+}
+function openDb(data) {
+  const out = {};
+  for (const c of Object.keys(data || {})) {
+    out[c] = {};
+    for (const [id, d] of Object.entries(data[c] || {})) {
+      const o = openVal(d);
+      if (c === "accounts" && /^a_/.test(id) && o && o.email) { const e = o.email; delete o.email; out[c][e] = o; }
+      else out[c][id] = o;
+    }
+  }
+  return out;
+}
 
 function fileStore() {
   return {
@@ -70,7 +138,7 @@ function fileStore() {
     async flush() {
       fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
       const tmp = DATA_FILE + ".tmp";
-      fs.writeFileSync(tmp, JSON.stringify(db));
+      fs.writeFileSync(tmp, JSON.stringify(sealDb(db)));
       fs.renameSync(tmp, DATA_FILE);
     },
   };
@@ -93,7 +161,8 @@ function pgStore(url) {
     },
     async flush() {
       const seen = new Set(), ups = [], dels = [];
-      for (const c of ALL) for (const [id, d] of Object.entries(db[c])) {
+      for (const c of ALL) for (const [rawId, raw] of Object.entries(db[c])) {
+        const [id, d] = sealDoc(c, rawId, raw);
         const k = c + "\u0000" + id, j = JSON.stringify(d); seen.add(k);
         if (persisted.get(k) !== j) ups.push([c, id, j]);
       }
@@ -248,7 +317,7 @@ function importFileIntoEmptyDb(data) {
 
 // Daily JSON snapshot on the server's disk, last 7 kept. Restore = set DATA_FILE to one (no DATABASE_URL) or ask for an import.
 const BACKUP_DIR = env.BACKUP_DIR || path.join(path.dirname(DATA_FILE), "backups");
-function backupSnapshot() { const out = {}; for (const c of ALL) if (c !== "sessions" && c !== "tokens") out[c] = db[c]; return out; }
+function backupSnapshot() { const out = {}; for (const c of ALL) if (c !== "sessions" && c !== "tokens") out[c] = db[c]; return sealDb(out); } // contact details stay encrypted in backups
 function writeBackup() {
   try {
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
@@ -261,9 +330,18 @@ function writeBackup() {
 }
 
 async function init() {
-  const data = await store.load();
-  const imported = importFileIntoEmptyDb(data);
+  const raw = await store.load();
+  const imported = importFileIntoEmptyDb(raw);
+  const data = openDb(raw);
   for (const c of ALL) db[c] = Object.assign({}, data[c] || {});
+  // Owners' phone numbers and e-mails are private unless they choose to show them on a pet's page (once, for existing pets).
+  if (!(db.config.flags || {}).contactPrivateByDefault) {
+    for (const p of Object.values(db.pets)) if (p.contact) { p.contact.showPhone = false; p.contact.showEmail = false; }
+    db.config.flags = Object.assign({}, db.config.flags, { contactPrivateByDefault: Date.now() });
+    await store.flush();
+  }
+  if (DATA_KEY && !(db.config.flags || {}).encryptedAtRest) { db.config.flags = Object.assign({}, db.config.flags, { encryptedAtRest: Date.now() }); await store.flush(); log("contact details are now stored encrypted"); }
+  if (!DATA_KEY && (env.RENDER || env.RAILWAY_ENVIRONMENT)) log("WARNING: DATA_KEY is not set, so e-mails and phone numbers are stored unencrypted (see docs/DEPLOY.md).");
   if (imported) await store.flush();
   // Load the sample neighbourhood once (also into a database that already has real users), unless SEED_DEMO=0.
   if (env.SEED_DEMO !== "0" && !db.accounts[DEMO_EMAIL] && !db.profiles["demo-maya"]) { seedDemo(); await store.flush(); }
@@ -275,6 +353,7 @@ const ready = init().then(() => {
   if (env.BACKUPS !== "0" && !env.NODE_TEST_CONTEXT) {
     setTimeout(writeBackup, 5 * 60e3).unref();
     setInterval(writeBackup, 24 * 3600e3).unref();
+    setInterval(pruneGuestFinders, 24 * 3600e3).unref();
   }
   if (env.GEOCODE !== "0" && !env.NODE_TEST_CONTEXT) { setTimeout(geocodeMissing, 20e3).unref(); setInterval(geocodeMissing, 15 * 60e3).unref(); }
 });
@@ -341,7 +420,7 @@ function geocode(q) {
     geoLast = Date.now();
     try {
       const u = (env.GEOCODE_URL || "https://nominatim.openstreetmap.org/search") + "?format=jsonv2&limit=1&q=" + encodeURIComponent(q);
-      const r = await fetch(u, { headers: { "User-Agent": `TrackMyPet/1.0 (${env.SUPPORT_EMAIL || "lost-pet alerts"})`, "Accept-Language": "en" }, signal: AbortSignal.timeout(8000) });
+      const r = await fetch(u, { headers: { "User-Agent": `TrackMyPet/1.0 (${publicUrl() || "lost-pet alerts"})`, "Accept-Language": "en" }, signal: AbortSignal.timeout(8000) });
       const j = r.ok ? await r.json() : [];
       const hit = j && j[0] ? { lat: +(+j[0].lat).toFixed(5), lng: +(+j[0].lon).toFixed(5) } : null;
       if (geoCache.size > 2000) geoCache.clear();
@@ -478,6 +557,7 @@ const publicUrl = () => (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILW
 
 /** Deliver a notification document by SMS and e-mail to the recipient's profile. */
 function deliver(n) {
+  if (/^g_/.test(n.to || "")) return relayToGuest(n);
   const p = db.profiles[n.to];
   if (!p) return;
   const link = publicUrl() + "/#" + (n.postId ? "post-" + n.postId : n.petId ? "pet-" + n.petId : "alerts");
@@ -487,7 +567,22 @@ function deliver(n) {
   Promise.allSettled([p.phone && sendSms(p.phone, text), p.email && sendEmail(p.email, n.title, text), pushAll(p, n.title, n.body || contact, hash, n.to)]).catch(() => {});
 }
 const SCAM_WORDS = /\b(gift ?cards?|venmo|zelle|cash ?app|paypal|wire|western union|moneygram|bitcoin|crypto|deposit|send (me )?(the )?money|pay (me|first|upfront)|verification code|6.digit code|shipping fee|transport fee)\b/i;
+/* Someone without an account reported a found pet. Owners' messages reach them by e-mail/text;
+   their contact details are never shown to anyone. */
+function pruneGuestFinders() {
+  let n = 0;
+  for (const [k, g] of Object.entries(db.guestfinders)) if (Date.now() - (g.at || 0) > 90 * 86400e3) { delete db.guestfinders[k]; n++; }
+  if (n) { save(); log("removed", n, "old found-report contacts"); }
+}
+function relayToGuest(n) {
+  const g = db.guestfinders[n.to];
+  if (!g) return;
+  const contact = [n.fromName, n.fromPhone, n.fromEmail].filter(Boolean).join(" · ");
+  const text = `TrackMyPet: ${n.title}${n.body ? "\n" + n.body : ""}${contact ? "\nReach them: " + contact : ""}\n\nThis is about the found pet you reported${g.where ? " at " + g.where : ""}. Your contact details were not shared.`;
+  Promise.allSettled([g.phone && sendSms(g.phone, text), g.email && sendEmail(g.email, n.title, text)]).catch(() => {});
+}
 function addNotification(n) {
+  if (/^g_/.test(n.to || "")) { relayToGuest(n); return "relayed"; }
   const to = db.profiles[n.to];
   if (to && n.from && (to.blocked || []).includes(n.from)) return "blocked"; // silently dropped
   if (SCAM_WORDS.test([n.title, n.body].join(" "))) n.scamRisk = true;
@@ -705,9 +800,9 @@ function readBody(req) {
 }
 /* What strangers may see. Owners choose per pet (showPhone / showEmail) and per post (contact.public); otherwise
    people reach them through in-app messages, so scammers can't harvest numbers from the feed. */
-function publicPet(p) {
-  const c = p.contact || {};
-  return Object.assign({}, p, { microchip: undefined, contact: { name: c.name, showPhone: c.showPhone, showEmail: c.showEmail, phone: c.showPhone !== false ? c.phone : "", email: c.showEmail !== false ? c.email : "" } });
+function publicPet(p, uid) {
+  const c = p.contact || {}, member = !!uid; // people who aren't signed in never get an owner's phone or e-mail
+  return Object.assign({}, p, { microchip: undefined, contact: { name: c.name, showPhone: c.showPhone, showEmail: c.showEmail, phone: member && c.showPhone === true ? c.phone : "", email: member && c.showEmail === true ? c.email : "" } });
 }
 const publicTag = (t) => ({ id: t.id, ownerId: t.ownerId, petId: t.petId, kind: t.kind, activatedAt: t.activatedAt });
 function publicPost(p) {
@@ -838,7 +933,7 @@ async function api(req, res, parts, url) {
     return send(res, 404, "not found");
   }
 
-  if (coll === "health") return send(res, 200, { ok: true, storage: store.kind, persistent: store.kind === "postgres" || !(env.RENDER || env.RAILWAY_ENVIRONMENT) || /^\/var\/data\//.test(env.DATA_FILE || ""), demoLogin: db.accounts[DEMO_EMAIL] ? DEMO_EMAIL : "", profiles: Object.keys(db.profiles).length, pets: Object.keys(db.pets).length, posts: Object.keys(db.posts).length });
+  if (coll === "health") return send(res, 200, { ok: true, storage: store.kind, encrypted: !!DATA_KEY, persistent: store.kind === "postgres" || !(env.RENDER || env.RAILWAY_ENVIRONMENT) || /^\/var\/data\//.test(env.DATA_FILE || ""), demoLogin: db.accounts[DEMO_EMAIL] ? DEMO_EMAIL : "", profiles: Object.keys(db.profiles).length, pets: Object.keys(db.pets).length, posts: Object.keys(db.posts).length });
   if (coll === "ai") {
     if (id === "status" && req.method === "GET") return send(res, 200, { enabled: !!env.ANTHROPIC_API_KEY });
     if (id === "check" && req.method === "GET") return send(res, 200, await aiCheck());
@@ -957,11 +1052,11 @@ async function api(req, res, parts, url) {
     const which = url.searchParams.get("batch");
     let removed = 0, kept = 0;
     for (const [t, x] of Object.entries(db.tagstock)) {
-      if (x.batch !== which || x.retired) continue;
+      if ((which !== "*" && x.batch !== which) || x.retired) continue; // "*" = every batch
       if (db.tags[t]) { kept++; continue; }           // in use: never touched
       x.retired = Date.now(); removed++;            // kept as a record so a stray printed copy can't be linked
     }
-    if (!removed && !kept) return send(res, 404, { error: "Batch not found." });
+    if (!removed && !kept && which !== "*") return send(res, 404, { error: "Batch not found." });
     save(); log("tag batch retired", which, removed, "unused,", kept, "kept");
     return send(res, 200, { removed, kept });
   }
@@ -1036,6 +1131,30 @@ async function api(req, res, parts, url) {
     if (!uid || !isAdmin(uid)) return send(res, 403, "forbidden");
     return send(res, 200, Object.values(db.feedback).sort((a, b) => b.at - a.at).slice(0, 200));
   }
+  // Signed out, the one thing you can do is report a found pet.
+  if (coll === "guest-found" && !id && req.method === "POST") {
+    if (limited("gfound:" + ipOf(req), 3, 60 * 60e3)) return send(res, 429, { error: "Too many reports from here — try again later, or create a free account." });
+    const b = withPhotoData(JSON.parse(await readBody(req) || "{}"));
+    const species = ["dog", "cat", "bird", "rabbit", "other"].includes(b.species) ? b.species : "other";
+    const where = String(b.where || "").trim().slice(0, 200), description = String(b.description || "").trim().slice(0, 300);
+    const phone = String(b.phone || "").trim().slice(0, 40), email = normEmail(b.email).slice(0, 120);
+    const photo = /^data:image\/(jpeg|png|webp);base64,/.test(b.photo || "") && String(b.photo).length < 600000 ? b.photo : "";
+    if (!where) return send(res, 400, { error: "Tell us where you found the pet." });
+    if (!photo && !description) return send(res, 400, { error: "Add a photo or describe the pet." });
+    if (!(email && emailOk(email)) && phone.replace(/\D/g, "").length < 7) return send(res, 400, { error: "Leave a phone number or e-mail so the owner can reach you. It's never shown publicly." });
+    const pid = newId(), gid = "g_" + newId();
+    db.guestfinders[gid] = { email: emailOk(email) ? email : "", phone, where, postId: pid, at: Date.now() };
+    const post = { type: "found", guest: true, authorId: gid, authorName: "A neighbour", species, description, text: `Pet is ${["with me", "seen only", "at shelter/vet"].includes(b.custody) ? b.custody : "with me"}.`,
+      where, when: new Date().toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" }), neighborhood: String(b.neighborhood || "").slice(0, 80), zip: String(b.zip || "").slice(0, 12),
+      photo, contact: { public: false, hasPhone: !!phone, hasEmail: !!email }, comments: [], status: "open", createdAt: Date.now() };
+    const lat = Number(b.lat), lng = Number(b.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) { post.lat = lat; post.lng = lng; }
+    db.posts[pid] = post; save();
+    fanOutArea(Object.assign({ id: pid }, post));
+    if (post.where && typeof post.lat !== "number") geocodeMissing().catch(() => {});
+    if (db.guestfinders[gid].email) sendEmail(db.guestfinders[gid].email, "Your found-pet report is live", `Thank you for helping! Your report is on TrackMyPet: ${publicUrl()}/p/${pid}\n\nIf an owner recognises the pet, their message comes to you by e-mail${phone ? " or text" : ""}. Your contact details are never shown publicly.\n\nCreate a free account any time to run photo matching and alert owners straight away: ${publicUrl()}/#signup`).catch(() => {});
+    return send(res, 201, { id: pid });
+  }
   if (!COLLECTIONS.includes(coll)) return send(res, 404, "not found");
   // Guests may only message an owner (QR tag scan / "I found your pet"); everything else needs an account.
   if (req.method !== "GET" && !uid) {
@@ -1053,7 +1172,7 @@ async function api(req, res, parts, url) {
       let rows = list(coll);
       if (coll === "notifications") rows = uid ? rows.filter((n) => n.to === uid) : [];
       if (coll === "profiles") rows = rows.map((p) => ({ id: p.id, displayName: p.displayName, neighborhood: p.neighborhood, zip: p.zip, plan: p.plan, createdAt: p.createdAt, alertsSeenAt: p.id === uid ? p.alertsSeenAt : undefined, premiumWaitlist: p.id === uid ? p.premiumWaitlist : undefined, blocked: p.id === uid ? p.blocked : undefined, freeTag: p.id === uid ? p.freeTag : undefined, proRole: p.proRole || undefined, onWalk: p.id === uid ? p.onWalk : undefined, email: p.id === uid ? p.email : undefined, phone: p.id === uid ? p.phone : undefined, sample: p.sample }));
-      if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : publicPet(p)));
+      if (coll === "pets") rows = rows.map((p) => (p.ownerId === uid ? p : publicPet(p, uid)));
       if (coll === "posts") rows = rows.map((p) => (p.authorId === uid ? p : publicPost(p)));
       if (coll === "tags") rows = rows.map((t) => (t.ownerId === uid ? t : publicTag(t)));
       if (coll === "posts") rows = rows.filter((p) => !p.hidden || p.authorId === uid || (uid && isAdmin(uid))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 300);
@@ -1084,7 +1203,7 @@ async function api(req, res, parts, url) {
     if (coll === "notifications" && cur.to !== uid) return send(res, 404, "not found");
     if (coll === "posts" && cur.hidden && cur.authorId !== uid && !(uid && isAdmin(uid))) return send(res, 404, "not found");
     if (coll === "profiles" && id !== uid) return send(res, 200, { id, displayName: cur.displayName, neighborhood: cur.neighborhood, zip: cur.zip, plan: cur.plan });
-    if (coll === "pets" && cur.ownerId !== uid) return send(res, 200, withPhotoLinks(Object.assign({ id }, publicPet(cur))));
+    if (coll === "pets" && cur.ownerId !== uid) return send(res, 200, withPhotoLinks(Object.assign({ id }, publicPet(cur, uid))));
     if (coll === "tags" && cur.ownerId !== uid) return send(res, 200, withPhotoLinks(Object.assign({ id }, publicTag(cur))));
     if (coll === "posts" && cur.authorId !== uid) return send(res, 200, withPhotoLinks(Object.assign({ id }, publicPost(cur))));
     return send(res, 200, withPhotoLinks(Object.assign({ id }, cur)));
@@ -1179,7 +1298,7 @@ function invitePage(req, res, code) {
 const staticCache = new Map();
 function serveStatic(req, res, pathname) {
   if (pathname === "/config.js") {
-    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", supportEmail: env.SUPPORT_EMAIL || "", premiumLive: env.PREMIUM_LIVE === "1", googleClientId: env.GOOGLE_CLIENT_ID || "", appleClientId: env.APPLE_CLIENT_ID || "", vapidKey: (vapid() || {}).publicKey || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
+    return send(res, 200, `window.TMP_CONFIG = ${JSON.stringify({ publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN ? "https://" + env.RAILWAY_PUBLIC_DOMAIN : ""), stripePaymentLink: env.STRIPE_PAYMENT_LINK || "", premiumLive: env.PREMIUM_LIVE === "1", googleClientId: env.GOOGLE_CLIENT_ID || "", appleClientId: env.APPLE_CLIENT_ID || "", vapidKey: (vapid() || {}).publicKey || "" }).replace(/</g, "\\u003c")};`, { "Content-Type": "text/javascript; charset=utf-8" });
   }
   let file = path.normalize(path.join(ROOT, decodeURIComponent(pathname === "/" ? "/index.html" : pathname)));
   if (!file.startsWith(ROOT)) return send(res, 403, "forbidden");

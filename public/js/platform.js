@@ -202,6 +202,7 @@
       },
       inviteStatus: (code) => req("GET", "/api/invites/" + encodeURIComponent(code)),
       guestNotify: async (data) => { await req("POST", "/api/notifications", data); },
+      guestFound: async (data) => (await req("POST", "/api/guest-found", data)).id,
       tagKey: (id) => req("GET", "/api/tags/" + encodeURIComponent(id) + "/key"),
       subscribe(coll, cb) {
         (listeners[coll] = listeners[coll] || []).push(cb);

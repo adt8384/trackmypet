@@ -8,6 +8,6 @@ const server = (process.env.TMP_SERVER_URL || "").replace(/\/$/, "");
 if (!/^https:\/\//.test(server)) { console.error("Set TMP_SERVER_URL to your deployed server, e.g. https://trackmypet.fly.dev"); process.exit(1); }
 fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(src, out, { recursive: true, filter: (f) => !/seed\.json$|config\.artifact\.js$|sw\.js$/.test(f) });
-const cfg = { apiBase: server, publicUrl: server, stripePaymentLink: process.env.STRIPE_PAYMENT_LINK || "", supportEmail: process.env.SUPPORT_EMAIL || "", native: true };
+const cfg = { apiBase: server, publicUrl: server, stripePaymentLink: process.env.STRIPE_PAYMENT_LINK || "", native: true };
 fs.writeFileSync(path.join(out, "config.js"), `window.TMP_CONFIG = ${JSON.stringify(cfg)};\n`);
 console.log("App web bundle →", path.relative(root, out), "API:", server);
