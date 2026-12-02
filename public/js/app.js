@@ -45,7 +45,7 @@ function waitlistButton(cls) {
   return onWaitlist() ? `<span class="btn ${cls || ""}" aria-disabled="true">${ico("heart")} You're on the list</span>` : `<button type="button" class="btn primary ${cls || ""}" data-waitlist>Tell me when it's ready</button>`;
 }
 function comingSoonTile() {
-  return `<div class="card pad stack-sm soon">
+  return `<div class="card pad stack-sm soon ${PREMIUM_LIVE ? "" : "greyed"}">
     <div class="row between"><h3>Premium</h3><span class="tag soon-tag">Coming soon</span></div>
     <p class="small" style="margin:0">Everything that helps find a lost pet stays free. Premium adds:</p>
     <ul class="perks">${PREMIUM_PERKS.map(([i, t, d]) => `<li>${ico(i)}<span><b>${esc(t)}</b><small>${esc(d)}</small></span></li>`).join("")}</ul>
@@ -319,7 +319,7 @@ function renderRail() {
     <h3>Lost near ${esc((me && me.neighborhood) || "you")}</h3>
     ${near.length ? near.map((p) => { const pet = petById(p.petId) || {}; return `<a href="#post-${esc(p.id)}" class="row" style="text-decoration:none;color:inherit;flex-wrap:nowrap">${photoOrPh((pet.photos || [])[0] || p.photo, "", "").replace('class="', 'style="width:52px;height:52px;border-radius:10px;object-fit:cover;flex:none" class="')}<span><b>${esc(p.petName || pet.name || "Pet")}</b><br><span class="small muted">${esc(p.where || p.neighborhood || "")} · ${timeAgo(p.createdAt)}</span></span></a>`; }).join("") : `<p class="small muted">No open lost-pet alerts in your area.</p>`}
   </div>
-  ${!PREMIUM_LIVE ? comingSoonTile() : `<div class="card pad stack-sm">
+  ${!PREMIUM_LIVE ? (["pet", "tags"].includes(currentRoute()) ? "" : comingSoonTile()) : `<div class="card pad stack-sm">
     <div class="row between"><h3>Your plan</h3>${isPremium() ? `<span class="tag premium">Premium</span>` : `<span class="tag general">Free</span>`}</div>
     <p class="small muted">${isPremium() ? "Live GPS tag, safe-zone alerts and lost mode are on." : "Add a live GPS collar tag and safe-zone alerts with Premium."}</p>
     ${isPremium() ? `<a class="btn sm" href="#tags">Open live tags</a>` : `<a class="btn primary sm" href="#plans">See Premium — $${PRICE.monthly}/mo</a>`}
@@ -775,6 +775,7 @@ routes.pets = function () {
     ${PREMIUM_LIVE && !isPremium() ? `<p class="small muted">Free plan: up to ${FREE_PET_LIMIT} pet profiles. <a href="#plans">Premium</a> is unlimited.</p>` : ""}
     ${mine.length ? `<div class="petgrid">${mine.map((p) => `<a class="card petcard" href="#pet-${esc(p.id)}">${photoOrPh((p.photos || [])[0], "", p.name)}<div class="meta"><div class="row between"><b>${esc(p.name)}</b><span class="tag ${p.status === "lost" ? "lost" : "home"}">${p.status === "lost" ? "Lost" : "Home"}</span></div><div class="small muted">${esc([p.breed, p.species].filter(Boolean).join(" · "))}</div>${p.tagId ? `<div class="small" style="color:var(--teal);font-weight:700">${(S.tags.find((t) => t.id === p.tagId) || {}).kind === "id" ? "QR tag " + esc(p.tagId) : "Live tag linked"}</div>` : ""}</div></a>`).join("")}</div>`
       : `<div class="card empty">${speciesIcon()}<p><b>Create your pet's profile</b><br>Photos and details let neighbours and our photo matcher recognise them if they ever go missing.</p><button class="btn primary" id="addPet2">Add your first pet</button></div>`}
+    ${!PREMIUM_LIVE && !isPremium() ? `<div class="phone-only">${comingSoonTile()}</div>` : ""}
   </div>`;
   const add = () => { if (PREMIUM_LIVE && !isPremium() && mine.length >= FREE_PET_LIMIT) { toast(`Free plan holds ${FREE_PET_LIMIT} pets — upgrade for more`); location.hash = "#plans"; return; } petForm(); };
   $("#addPet").onclick = add; if ($("#addPet2")) $("#addPet2").onclick = add;
@@ -891,7 +892,7 @@ routes.pet = function (id) {
         <button class="btn ghost" id="delBtn">Delete</button>
       </div>
 
-      <div class="row between"><span class="small muted">${p.tagId && (S.tags.find((t) => t.id === p.tagId) || {}).kind === "id" ? `QR tag: <a href="#tags">${esc(p.tagId)}</a> (no live location)` : `Live location: ${p.tagId ? `<a href="#tags">tag ${esc(p.tagId)}</a>` : "no tag linked"}`}</span>${!p.tagId ? `<a class="btn sm" href="#tags">${isPremium() ? "Link a live tag" : "Get a live GPS tag"}</a>` : ""}</div>
+      <div class="row between"><span class="small muted">${p.tagId && (S.tags.find((t) => t.id === p.tagId) || {}).kind === "id" ? `QR tag: <a href="#tags">${esc(p.tagId)}</a> (no live location)` : `Live location: ${p.tagId ? `<a href="#tags">tag ${esc(p.tagId)}</a>` : "no tag linked"}`}</span>${!p.tagId && (PREMIUM_LIVE || isPremium()) ? `<a class="btn sm" href="#tags">${isPremium() ? "Link a live tag" : "Get a live GPS tag"}</a>` : ""}</div>
     </div>` : isGuest() ? `<div class="card pad stack">
       <h2>Found ${esc(p.name)}?</h2>
       <div class="row"><button class="btn primary" id="sawPet">I found ${esc(p.name)}</button></div>
@@ -901,6 +902,7 @@ routes.pet = function (id) {
       <div class="row"><button class="btn primary" id="sawPet">Alert the owner</button><button class="btn" id="sharePetBtn">${ico("share")} Share</button>${lostPost ? `<a class="btn" href="#post-${esc(lostPost.id)}">See the lost alert</a>` : ""}</div>
       ${contactBlock(pub, `I found ${p.name} (TrackMyPet)`, c.name)}
     </div>`}
+    ${mine && !PREMIUM_LIVE && !isPremium() ? comingSoonTile() : ""}
     ${mine ? orderTagCard(p) : ""}
   </div>`;
   if ($("#sharePetBtn")) $("#sharePetBtn").onclick = () => sharePet(p);
@@ -1438,7 +1440,7 @@ routes.tags = function () {
   if (!isPremium()) {
     $("#view").innerHTML = `<div class="stack">
       <h1>Live tags</h1>
-      <div class="card pad stack">
+      <div class="card pad stack ${PREMIUM_LIVE ? "" : "greyed"}">
         ${tagIllustration()}
         <h2>See where your pet is, live</h2>
         <p style="margin:0">The TrackMyPet Live Tag clips onto any collar. It reports GPS location over LTE-M, alerts you the moment your pet leaves its safe zone, and switches to 10-second updates in Lost Mode. Anyone who finds your pet can scan its QR code to alert you.</p>

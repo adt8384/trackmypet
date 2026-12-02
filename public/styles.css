@@ -443,3 +443,4 @@ div.poster-photo{display:grid;place-items:center}
 .stattable{width:100%;border-collapse:collapse;font-size:.92rem}
 .stattable th{text-align:left;font-weight:700;padding:10px 12px;border-bottom:1px solid var(--line,#e3e8ef);white-space:nowrap}
 .stattable td{padding:10px 12px;border-bottom:1px solid var(--line,#e3e8ef);vertical-align:top}
+@media(min-width:1101px){.phone-only{display:none}}
