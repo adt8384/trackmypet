@@ -91,8 +91,9 @@
     y += 24;
     doc.setFont("helvetica", "normal"); doc.setFontSize(14);
     const facts = [pet.breed, pet.color, pet.sex, pet.age && `${pet.age}`, pet.size].filter(Boolean).join(" · ");
-    doc.text(doc.splitTextToSize(facts, W - 2 * M - 150), M, y);
-    y += 22;
+    const factLines = doc.splitTextToSize(facts, W - 2 * M - 150);
+    doc.text(factLines, M, y);
+    y += 18 * factLines.length + 4; // long breed/colour lines wrap: start the next block below them
     const lines = [];
     if (pet.markings) lines.push(`Markings: ${pet.markings}`);
     if (info.lastSeen) lines.push(`Last seen: ${info.lastSeen}${info.lastSeenAt ? " — " + info.lastSeenAt : ""}`);
