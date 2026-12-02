@@ -67,7 +67,7 @@ with sync_playwright() as p:
     assert pg.locator("article.post").count() >= 3, "seeded posts"
     pg.screenshot(path=f"{OUT}/feed.png")
     pg.goto(BASE + "/#found"); pg.wait_for_timeout(400)
-    pg.set_input_files("#ff input[type=file]", "/tmp/found.jpg"); pg.wait_for_timeout(300)
+    pg.set_input_files("#ff input[data-in=lib]", "/tmp/found.jpg"); pg.wait_for_timeout(300)
     pg.select_option("#f1", "cat"); pg.fill("#f3", "4400 Linden Ave N")
     pg.click("#ffGo"); pg.wait_for_timeout(3000)
     pg.locator("#matchOut").scroll_into_view_if_needed(); pg.screenshot(path=f"{OUT}/match.png")

@@ -86,6 +86,8 @@ const ICONS = {
   heart: '<path d="M12 20s-7-4.4-9-9a5 5 0 019-3 5 5 0 019 3c-2 4.6-9 9-9 9z"/>',
   pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/>',
   hand: '<path d="M7 11V6a1.5 1.5 0 013 0v4M10 10V4.5a1.5 1.5 0 013 0V10M13 10V5.5a1.5 1.5 0 013 0V12M16 9.5a1.5 1.5 0 013 0V14a7 7 0 01-7 7h-1a6 6 0 01-5-2.7L3.5 14a1.5 1.5 0 012.5-1.7L7 14"/>',
 };
 function ico(name, cls) { return `<svg class="ico ${cls || ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`; }
@@ -151,7 +153,8 @@ function compressImage(file, max = 720, q = 0.72) {
 }
 function photoPicker(root, max, initial) {
   const list = (initial || []).slice();
-  const box = $(".thumbs", root), input = $("input[type=file]", root), drop = $(".drop", root);
+  const box = $(".thumbs", root), drop = $(".drop", root);
+  const input = $("input[data-in=lib]", root), cam = $("input[data-in=cam]", root);
   const draw = () => { box.innerHTML = list.map((u, i) => `<div class="t"><img src="${esc(u)}" alt="Photo ${i + 1}"><button type="button" data-i="${i}" aria-label="Remove photo">×</button></div>`).join(""); };
   box.addEventListener("click", (e) => { const b = e.target.closest("button[data-i]"); if (b) { list.splice(+b.dataset.i, 1); draw(); } });
   const addFiles = async (files) => {
@@ -162,23 +165,30 @@ function photoPicker(root, max, initial) {
     }
     draw();
   };
-  input.addEventListener("change", () => { addFiles(input.files); input.value = ""; });
-  drop.addEventListener("click", async () => {
+  [input, cam].forEach((el) => el.addEventListener("change", () => { addFiles(el.files); el.value = ""; }));
+  // "Take photo" opens the camera on phones; "Upload" opens the photo library / files.
+  const pick = async (source) => {
+    if (list.length >= max) { toast(`Up to ${max} photos`); return; }
     if (window.Native && Native.is) {
-      if (list.length >= max) { toast(`Up to ${max} photos`); return; }
-      const url = await Native.takePhoto();
+      const url = await Native.takePhoto(source);
       if (url) { try { const blob = await (await fetch(url)).blob(); await addFiles([new File([blob], "photo.jpg", { type: blob.type || "image/jpeg" })]); } catch (e) { toast("Couldn't read that photo"); } }
       return;
     }
-    input.click();
-  });
+    (source === "CAMERA" ? cam : input).click();
+  };
+  $("[data-cam]", root).addEventListener("click", (e) => { e.stopPropagation(); pick("CAMERA"); });
+  $("[data-lib]", root).addEventListener("click", (e) => { e.stopPropagation(); pick("PHOTOS"); });
+  drop.addEventListener("click", () => pick("PHOTOS"));
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
   drop.addEventListener("dragover", (e) => { e.preventDefault(); });
   drop.addEventListener("drop", (e) => { e.preventDefault(); addFiles(e.dataTransfer.files); });
   draw();
   return () => list.slice();
 }
-const pickerHtml = (label, hint) => `<div class="field photo-field"><span class="lbl">${esc(label)}</span><div class="drop" tabindex="0" role="button"><b>Add photos</b><div class="small muted">${esc(hint || "Tap to choose or drop images here. Clear, well-lit photos match best.")}</div></div><input type="file" accept="image/*" multiple hidden><div class="thumbs"></div></div>`;
+const pickerHtml = (label, hint) => `<div class="field photo-field"><span class="lbl">${esc(label)}</span><div class="drop">
+  <div class="pickbtns"><button type="button" class="btn primary sm" data-cam>${ico("camera")} Take photo</button><button type="button" class="btn sm" data-lib>${ico("upload")} Upload photo</button></div>
+  <div class="small muted">${esc(hint || "Clear, well-lit photos match best.")} <span class="desk-only">You can also drop images here.</span></div></div>
+  <input type="file" accept="image/*" capture="environment" hidden data-in="cam"><input type="file" accept="image/*" multiple hidden data-in="lib"><div class="thumbs"></div></div>`;
 
 function formData(form) { const o = {}; new FormData(form).forEach((v, k) => (o[k] = typeof v === "string" ? v.trim() : v)); $$("input[type=checkbox]", form).forEach((c) => (o[c.name] = c.checked)); return o; }
 
@@ -962,10 +972,10 @@ routes.found = function () {
   const me = myProfile() || {};
   $("#view").innerHTML = `<div class="stack">
     <h1>I found a pet</h1>
-    <p class="muted" style="margin:0">Upload a photo. We compare it with every registered pet and instantly alert the owners of the top 3 matches scoring ${MATCH_THRESHOLD}% or higher.</p>
+    <p class="muted" style="margin:0">Add a photo if you can: we compare it with every registered pet and instantly alert the owners of the top 3 matches scoring ${MATCH_THRESHOLD}% or higher. No photo? Describe the pet and we'll match on the details and post it for neighbours.</p>
     <a class="btn sm" href="#shelters" style="align-self:flex-start">${ico("pin")} Where to take a found pet &amp; who to call</a>
     <form id="ff" class="card pad stack">
-      ${pickerHtml("Photo of the animal", "A clear face-and-body photo works best. Up to 2 photos.")}
+      ${pickerHtml("Photo of the animal (optional)", "A clear face-and-body photo works best. Up to 2 photos.")}
       <div class="grid2"><div class="field"><label class="lbl" for="f1">Species</label><select class="in" id="f1" name="species"><option>dog</option><option>cat</option><option>bird</option><option>rabbit</option><option>other</option></select></div>
       <div class="field"><label class="lbl" for="f2">Colour / description</label><input class="in" id="f2" name="description" placeholder="e.g. black cat, white chest, red collar"></div></div>
       <div class="field"><label class="lbl" for="f3">Where did you find them?</label><div class="row" style="flex-wrap:nowrap"><input class="in" id="f3" name="where" required placeholder="Street, park or landmark"><button type="button" class="btn sm" id="f3loc" style="flex:none">Use my location</button></div></div>
@@ -986,7 +996,7 @@ routes.found = function () {
     $("#ff").addEventListener("submit", async (e) => {
     e.preventDefault();
     const d = formData(e.target), ph = photos();
-    if (!ph.length) { toast("Add a photo so we can match it"); return; }
+    if (!ph.length && !String(d.description || "").trim()) { toast("Add a photo, or describe the pet (colour, size, collar…)"); $("#f2").focus(); return; }
     if (!S.canWrite) { if (S.P.auth) openAuth("signup", "Create a free account (or log in) so the owner can reach you."); else toast("You can view but not post here. Ask the owner for Contributor access."); return; }
     $("#ffGo").disabled = true;
     await runFoundMatch(d, ph);
@@ -997,12 +1007,14 @@ routes.found = function () {
 async function runFoundMatch(d, ph) {
   const me = myProfile() || {};
   const out = $("#matchOut");
-  const steps = ["Reading the photo", "Searching registered pets", "Comparing photos", "Alerting owners"];
+  const hasPhoto = ph.length > 0;
+  S.lastFoundHadPhoto = hasPhoto;
+  const steps = hasPhoto ? ["Reading the photo", "Searching registered pets", "Comparing photos", "Alerting owners"] : ["Reading the details", "Searching registered pets", "Matching on species, colour and area", "Alerting owners"];
   const setStep = (i, extra) => {
     out.innerHTML = `<div class="card pad stack-sm"><h3>Matching…</h3><ul class="steps">${steps.map((s, k) => `<li class="${k < i ? "done" : k === i ? "run" : ""}"><span class="dot">${k < i ? "✓" : ""}</span>${esc(s)}${k === i && extra ? ` <span class="small muted">${esc(extra)}</span>` : ""}</li>`).join("")}</ul></div>`;
   };
-  const slots = await aiImageSlots();
-  let desc = null, results = [], usedAI = slots >= 2;
+  const slots = hasPhoto ? await aiImageSlots() : 0;
+  let desc = null, results = [], usedAI = hasPhoto && slots >= 2;
   const species = norm(d.species);
   try {
     setStep(0);
@@ -1025,22 +1037,23 @@ async function runFoundMatch(d, ph) {
         if (results.filter((x) => x.score >= MATCH_THRESHOLD).length >= 3) break;
       }
     } else {
-      setStep(2, "photo AI unavailable — matching on details");
+      setStep(2, hasPhoto ? "photo AI unavailable — matching on details" : "");
+      if (!hasPhoto) pool = S.pets.filter((p) => norm(p.species) === species); // pets without photos can match on details too
       results = pool.map((p) => ({ pet: p, score: attributeScore(d, p), reason: "Matched on species, colour and area (no photo comparison)" }));
     }
     results = results.filter((r) => r.pet).sort((a, b) => b.score - a.score);
-    const alerts = results.filter((r) => r.score >= MATCH_THRESHOLD).slice(0, 3);
+    const alerts = usedAI ? results.filter((r) => r.score >= MATCH_THRESHOLD).slice(0, 3) : []; // only a photo match is strong enough to alert owners automatically
 
     setStep(3);
     let postId = "";
     if (d.post) {
-      postId = await S.P.add("posts", { ...coords(d), type: "found", authorId: S.me, authorName: me.displayName || "Finder", species: (desc && desc.species) || d.species, description: d.description || (desc && desc.summary) || "", text: `Pet is ${d.custody}.`, where: d.where, when: new Date().toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), neighborhood: d.neighborhood, zip: d.zip, photo: ph[0], contact: { phone: d.phone, email: d.email, public: !!d.contactPublic }, comments: [], status: "open", matchSummary: alerts.length ? `Photo matcher alerted ${alerts.length} owner${alerts.length > 1 ? "s" : ""}.` : "", createdAt: now() });
+      postId = await S.P.add("posts", { ...coords(d), type: "found", authorId: S.me, authorName: me.displayName || "Finder", species: (desc && desc.species) || d.species, description: d.description || (desc && desc.summary) || "", text: `Pet is ${d.custody}.`, where: d.where, when: new Date().toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), neighborhood: d.neighborhood, zip: d.zip, photo: ph[0] || "", contact: { phone: d.phone, email: d.email, public: !!d.contactPublic }, comments: [], status: "open", matchSummary: alerts.length ? `Photo matcher alerted ${alerts.length} owner${alerts.length > 1 ? "s" : ""}.` : "", createdAt: now() });
     }
     const alerted = new Set();
     for (const r of alerts) {
       if (alerted.has(r.pet.ownerId)) continue;
       alerted.add(r.pet.ownerId);
-      await notify(r.pet.ownerId, { kind: "match", title: `${r.score}% photo match: someone found a ${d.species} that looks like ${r.pet.name}`, body: `Found at ${d.where} — pet is ${d.custody}. ${r.reason}`, petId: r.pet.id, postId, score: r.score, photo: ph[0], fromName: me.displayName || "Finder", fromPhone: d.phone, fromEmail: d.email });
+      await notify(r.pet.ownerId, { kind: "match", title: `${r.score}% photo match: someone found a ${d.species} that looks like ${r.pet.name}`, body: `Found at ${d.where} — pet is ${d.custody}. ${r.reason}`, petId: r.pet.id, postId, score: r.score, photo: ph[0] || "", fromName: me.displayName || "Finder", fromPhone: d.phone, fromEmail: d.email });
     }
     renderMatches(out, results.slice(0, 6), alerts, usedAI, desc, postId);
     out.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1058,7 +1071,7 @@ function renderMatches(out, rows, alerts, usedAI, desc, postId) {
     <div class="row between"><h2>${alerts.length ? `${alerts.length} owner${alerts.length > 1 ? "s" : ""} alerted` : "No strong match yet"}</h2>${postId ? `<a class="btn sm" href="#post-${esc(postId)}">View your found post</a>` : ""}</div>
     ${desc && desc.summary ? `<p class="small muted" style="margin:0">What the matcher saw: ${esc(desc.summary)}</p>` : ""}
     ${usedAI && !alerts.length ? `<div class="banner info small">${rows.length ? `Closest: <b>${esc(rows[0].pet.name)}</b> at <b>${rows[0].score}%</b>. Owners are alerted automatically at ${MATCH_THRESHOLD}% or more; tap “Alert owner” if you think it's them.` : "No registered pets of that species have photos to compare yet."} Tip: a clear, well-lit photo of the face and body side-on scores best.</div>` : ""}
-    ${!usedAI ? `<div class="banner info small">Photo AI isn't available in this view, so these are detail-based suggestions. No owners were auto-alerted — tap “Alert owner” if one looks right.</div>` : ""}
+    ${!usedAI ? `<div class="banner info small">${S.lastFoundHadPhoto === false ? "No photo, so these are suggestions based on species, colour and area." : "Photo AI isn't available in this view, so these are detail-based suggestions."} No owners were auto-alerted — tap “Alert owner” if one looks right.</div>` : ""}
     ${alerts.length && alerts.every((a) => a.pet.ownerId === S.me) ? `<div class="banner ok small">This looks like your own pet (${MATCH_THRESHOLD}%+ match). We sent the alert to you, so check your bell to see what an owner receives.</div>` : alerts.length ? `<div class="banner ok small">Owners of matches scoring ${MATCH_THRESHOLD}%+ were notified with your photo and contact details. They'll reach out — keep the pet safe and give them water.</div>` : `<div class="banner info small">We didn't find a ${MATCH_THRESHOLD}%+ match. Your found alert is live for the neighbourhood, and new lost reports are checked against it automatically.</div>`}
     ${rows.length ? rows.map((r) => `<div class="match">${photoOrPh((r.pet.photos || [])[0], "", r.pet.name)}<div><b>${esc(r.pet.name)}</b> <span class="tag ${r.pet.status === "lost" ? "lost" : "home"}">${r.pet.status === "lost" ? "reported lost" : "registered"}</span><div class="small muted">${esc([r.pet.breed, r.pet.color].filter(Boolean).join(" · "))}</div><div class="small">${esc(r.reason)}</div><div class="meter" style="margin-top:6px"><i style="width:${r.score}%"></i></div></div><div style="text-align:right"><div class="score ${r.score >= MATCH_THRESHOLD ? "hi" : "mid"}">${r.score}%</div>${r.pet.ownerId === S.me && alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Your pet · alert sent to you</span>` : r.pet.ownerId === S.me ? `<span class="small" style="color:var(--teal-ink);font-weight:700">Your pet</span>` : alertedIds.has(r.pet.id) ? `<span class="small" style="color:var(--green);font-weight:700">Alerted</span>` : `<button class="btn sm" data-alert="${esc(r.pet.id)}">Alert owner</button>`}</div></div>`).join("") : `<p class="muted">No registered ${esc("pets")} of that species to compare yet.</p>`}
   </div>`;

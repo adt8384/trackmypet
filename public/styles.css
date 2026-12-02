@@ -424,3 +424,7 @@ div.poster-photo{display:grid;place-items:center}
 .social-btn.apple:hover{background:#1d1d1f}
 .ordiv{display:flex;align-items:center;gap:12px;color:var(--muted,#6b7a90);font-size:.85rem}
 .ordiv::before,.ordiv::after{content:"";flex:1;height:1px;background:var(--line,#e3e8ef)}
+/* photo picker: camera + upload */
+.pickbtns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:8px}
+.pickbtns .btn{gap:6px}
+@media (hover:none){.desk-only{display:none}}

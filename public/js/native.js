@@ -7,11 +7,11 @@
   const is = !!(C && typeof C.isNativePlatform === "function" && C.isNativePlatform());
   const P = (is && C.Plugins) || {};
 
-  async function takePhoto() {
-    // Returns a data URL, or null if the user cancelled.
+  async function takePhoto(source) {
+    // Returns a data URL, or null if the user cancelled. source: "CAMERA", "PHOTOS" or (default) ask.
     if (!P.Camera) return null;
     try {
-      const r = await P.Camera.getPhoto({ resultType: "dataUrl", source: "PROMPT", quality: 80, width: 1400, correctOrientation: true, promptLabelHeader: "Pet photo", promptLabelPhoto: "Choose from library", promptLabelPicture: "Take photo" });
+      const r = await P.Camera.getPhoto({ resultType: "dataUrl", source: source || "PROMPT", quality: 80, width: 1400, correctOrientation: true, promptLabelHeader: "Pet photo", promptLabelPhoto: "Choose from library", promptLabelPicture: "Take photo" });
       return r && r.dataUrl ? r.dataUrl : null;
     } catch (e) { return null; } // cancelled or permission denied
   }

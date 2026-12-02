@@ -33,7 +33,7 @@ with sync_playwright() as p:
     # add a pet
     page.goto(BASE + "/#pets"); page.wait_for_timeout(500)
     page.click("#addPet2")
-    page.set_input_files("#modalBody input[type=file]", "/tmp/biscuit.jpg")
+    page.set_input_files("#modalBody input[data-in=lib]", "/tmp/biscuit.jpg")
     page.wait_for_timeout(500)
     page.fill("#pn", "Hazel"); page.select_option("#ps", "dog"); page.fill("#pb", "Golden retriever"); page.fill("#pc", "golden")
     page.click("#petSave"); page.wait_for_timeout(2000)
@@ -52,7 +52,7 @@ with sync_playwright() as p:
     assert page.locator(".flag.lost").count() >= 1 and page.locator(".poster").count() >= 1, "lost flag + poster board"
     # found flow (no AI key → detail matching)
     page.goto(BASE + "/#found"); page.wait_for_timeout(500)
-    page.set_input_files("#ff input[type=file]", "/tmp/found.jpg"); page.wait_for_timeout(400)
+    page.set_input_files("#ff input[data-in=lib]", "/tmp/found.jpg"); page.wait_for_timeout(400)
     page.select_option("#f1", "cat"); page.fill("#f2", "black cat white chest"); page.fill("#f3", "4400 Linden Ave N")
     page.click("#ffGo"); page.wait_for_timeout(3000)
     shot(page, "04-found-results")
